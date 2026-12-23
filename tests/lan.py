@@ -312,7 +312,9 @@ if len(macs) == 2:
 
     # a state has the adapter as it was
     first.do("save 1\n+60 load 1")
-    listen(4)
+    until = time.time() + 40 * slower
+    while time.time() < until and "state 1: loaded" not in first.log(): listen(0.5)
+    listen(2.5)
     check("the adapter is as it was" in first.log() and "state 1: loaded" in first.log(), "a state with the adapter in use")
     check(goes(a, b, 200) and goes(b, a, 200), "frames after loading a state")
 
