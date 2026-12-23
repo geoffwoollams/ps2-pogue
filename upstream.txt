@@ -1,0 +1,136 @@
+# Whose source is in upstream/, which is built from as it is, with patches/ over a copy of it: a name, where from, and the commit.
+# pcsx2 is what the x86-64 program is built from, armsx2 the ARM64 one: PCSX2 itself has no recompilers for ARM64.
+# Under each is what was left out of it, in .gitignore's way of writing: what isn't built or isn't free. .git* is
+# left out of all of them, as those files would steer this repository's git.
+# scripts/update-source.sh writes the folder from this file, and the commits here.
+# v2.8.2
+pcsx2 https://github.com/PCSX2/pcsx2.git fd9d310ccbb6b8b62c976da8886a3c8fd3a10ff3
+    # its own interface, updater, tests and tools
+    /pcsx2-qt/
+    /pcsx2-gsrunner/
+    /updater/
+    /tests/
+    /tools/
+    /AGENTS.md
+    /CMakePresets.json
+    /crowdin.yml
+    # pictures, fonts and sounds of that interface, each with a licence of its own, and lists that aren't read
+    /bin/*
+    !/bin/resources/
+    /bin/resources/*
+    !/bin/resources/GameIndex.yaml
+    !/bin/resources/shaders/
+    /pcsx2/Docs/*
+    !/pcsx2/Docs/License.txt
+    /pcsx2/Resources/
+    /pcsx2/GS/docs/
+    # other systems and processors: Windows's graphics, macOS, ARM
+    /bin/resources/shaders/dx11/
+    /common/Darwin/
+    /common/Windows/
+    /common/vsprops/
+    /pcsx2/Darwin/
+    /pcsx2/windows/
+    /pcsx2/arm64/
+    /pcsx2/GS/Renderers/DX11/
+    /pcsx2/GS/Renderers/DX12/
+    /pcsx2/GS/Renderers/Metal/
+    /3rdparty/d3d12memalloc/
+    /3rdparty/vixl/
+    /3rdparty/winpixeventruntime/
+    /3rdparty/winwil/
+    *.vcxproj
+    *.vcxproj.filters
+    # (CMake reads this one)
+    !/pcsx2/pcsx2.vcxproj.filters
+    *.vcxproj.user
+    *.sln
+    *.props
+    *.targets
+    *.mm
+    # libraries for parts that src/build.cmake leaves out
+    /3rdparty/cubeb/
+    /3rdparty/ffmpeg/
+    /3rdparty/googletest/
+    /3rdparty/promptfont/*
+    !/3rdparty/promptfont/LICENSE.txt
+    /3rdparty/rainterface/
+    /3rdparty/rcheevos/
+    /3rdparty/discord-rpc/src/
+# 3.0.5. A fork of PCSX2, with recompilers for ARM64
+armsx2 https://github.com/ARMSX2/ARMSX2.git c1bd6b2a6f3f5d1f204aa04a06629ce9177d1fe1
+    # its programs for phones and desktops, updater, tests and tools
+    /platforms/
+    /pcsx2-*/
+    /updater/
+    /tests/
+    /tools/
+    /docs/
+    /CMakePresets.json
+    /crowdin.yml
+    /armsx2_libretro.info
+    # pictures, fonts and sounds, each with a licence of its own, a card of an arcade game, a sharpening filter's data, and lists that aren't read
+    /bin/*
+    !/bin/resources/
+    !/bin/resources-overlay/
+    /bin/resources/*
+    !/bin/resources/GameIndex.yaml
+    !/bin/resources/shaders/
+    /pcsx2/Docs/*
+    !/pcsx2/Docs/License.txt
+    /pcsx2/Reference/
+    /pcsx2/Resources/
+    /pcsx2/GS/docs/
+    # other systems and processors: Windows, macOS, Android, x86-64
+    /bin/resources/shaders/dx11/
+    /common/Darwin/
+    /common/Windows/
+    /common/vsprops/
+    /pcsx2/Darwin/
+    /pcsx2/windows/
+    /pcsx2/x86/*
+    # (the ARM64 recompilers share these)
+    !/pcsx2/x86/BaseblockEx.*
+    !/pcsx2/x86/iR5900Analysis.cpp
+    !/pcsx2/x86/iR5900Analysis.h
+    !/pcsx2/x86/microVU_Analyze.inl
+    !/pcsx2/x86/microVU_Profiler.h
+    !/pcsx2/x86/microVU_Tables.inl
+    /pcsx2/GS/Renderers/DX11/
+    /pcsx2/GS/Renderers/DX12/
+    /pcsx2/GS/Renderers/Metal/
+    /3rdparty/d3d12memalloc/
+    /3rdparty/winpixeventruntime/
+    /3rdparty/winwil/
+    /3rdparty/xbyak/
+    /3rdparty/zydis/
+    *.vcxproj
+    *.vcxproj.filters
+    # (CMake reads this one)
+    !/pcsx2/pcsx2.vcxproj.filters
+    *.vcxproj.user
+    *.sln
+    *.props
+    *.targets
+    *.mm
+    # libraries for parts that src/build.cmake leaves out
+    /3rdparty/cubeb/
+    /3rdparty/googletest/
+    /3rdparty/libretro/
+    /3rdparty/plutosvg/
+    /3rdparty/plutovg/
+    /3rdparty/promptfont/*
+    !/3rdparty/promptfont/LICENSE.txt
+    /3rdparty/rainterface/
+    /3rdparty/rcheevos/
+    /3rdparty/discord-rpc/src/
+pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git 2c1f1b67bf8a076c742dbbb9edf3572282ba9d56
+    # not built
+    /demo/
+    /docker/
+    /docs/
+    /examples/
+    /scripts/
+    /tests/
+# The crates pogue-overlay's core/Cargo.lock names, as cargo vendor writes them. Each has its licence with it
+crates https://crates.io pogue-overlay/core/Cargo.lock

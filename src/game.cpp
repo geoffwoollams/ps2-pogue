@@ -1,0 +1,544 @@
+#include "game.h"
+
+#include "bios.h"
+#include "cards.h"
+#include "console.h"
+#include "discs.h"
+#include "graphics.h"
+#include "input.h"
+#include "patches.h"
+#include "picture.h"
+#include "script.h"
+#include "settings.h"
+#include "states.h"
+
+#include "PrecompiledHeader.h"
+#include "common/CrashHandler.h"
+
+#include <pogue_overlay_sdl3.h>
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <csignal>
+#include <cstdlib>
+#include <ctime>
+
+namespace pogue {
+
+namespace {
+
+constexpr uint64_t MOUSE_IDLE = 3000; // milliseconds
+constexpr uint32_t DISC_ITEM = 1;
+
+volatile std::sig_atomic_t s_told_to_end;
+
+struct Runner
+{
+  SDL_Window* window = nullptr;
+  SDL_Surface* icon = nullptr;
+  PogueOverlay* overlay = nullptr;
+  PogueOverlaySDL3* helper = nullptr;
+  std::string name; // for screenshots
+  Game game;
+  int disc = 0;     // the one in the console
+  std::vector<std::string> patches; // chosen, and there
+  bool wide = false;                // one of them is for a wider picture
+  bool running = true, paused = false;
+  bool fast = false; // as fast as it goes: for tests
+  uint64_t mouse_at = 0;
+  bool mouse_hidden = false;
+};
+Runner r;
+
+void Crashed(int number)
+{
+  static const char log[] = "error crashed: the game's program stopped by mistake\n";
+  static const char json[] = "{\"error\": {\"code\": \"crashed\", \"message\": \"the emulator stopped by mistake\"}}\n";
+  [[maybe_unused]] ssize_t wrote = write(LogFile(), log, sizeof log - 1);
+  wrote = write(STDOUT_FILENO, json, sizeof json - 1);
+  std::signal(number, SIG_DFL);
+  raise(number);
+}
+
+void HandleSignals()
+{
+  struct sigaction end{};
+  end.sa_handler = [](int) { s_told_to_end = 1; };
+  for (const int number : {SIGTERM, SIGINT, SIGHUP}) sigaction(number, &end, nullptr);
+  static uint8_t stack[1 << 16];
+  const stack_t alternate{stack, 0, sizeof stack};
+  sigaltstack(&alternate, nullptr);
+  struct sigaction crash{};
+  crash.sa_handler = Crashed;
+  crash.sa_flags = SA_ONSTACK | SA_NODEFER;
+  for (const int number : {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL}) sigaction(number, &crash, nullptr);
+}
+
+std::string FullPath(const std::string& path)
+{
+  std::error_code error;
+  return fs::absolute(path, error).lexically_normal().string();
+}
+
+// The set to play, and which of its discs is first
+bool ChooseDiscs(const Launch& launch, int* first, Problem* problem)
+{
+  const std::string wanted = FullPath(launch.path);
+  std::vector<Game> games = FindGames(launch.path, problem);
+  if (games.empty()) return false;
+  if (games.size() > 1)
+  {
+    *problem = {"several-games", "there are several games in " + wanted + ": info gives the path of each"};
+    return false;
+  }
+  r.game = games[0];
+  if (!launch.discs.empty())
+  {
+    const Disc one = games[0].discs[0];
+    r.game.discs.clear();
+    for (const std::string& path : launch.discs)
+    {
+      const std::vector<Game> found = FindGames(path, problem);
+      if (found.empty()) return false;
+      const std::string full = FullPath(path);
+      const auto& discs = found[0].discs;
+      const auto it = std::find_if(discs.begin(), discs.end(), [&](const Disc& disc) { return disc.path == full; });
+      r.game.discs.push_back(it == discs.end() ? discs[0] : *it);
+    }
+    const auto& discs = r.game.discs;
+    // Not one of the discs named, so it comes before them
+    if (std::none_of(discs.begin(), discs.end(), [&](const Disc& disc) { return disc.path == one.path || disc.path == wanted; }))
+      r.game.discs.insert(r.game.discs.begin(), one);
+  }
+  *first = 0;
+  for (size_t i = 0; i < r.game.discs.size(); ++i)
+    if (r.game.discs[i].path == wanted) *first = int(i);
+  return true;
+}
+
+int StoredVolume()
+{
+  const std::string& chosen = Get("volume");
+  if (chosen != "last") return std::atoi(chosen.c_str());
+  const auto text = ReadFile(DataFolder() / "volume", 8);
+  return text && !text->empty() ? std::clamp(std::atoi(std::string(text->begin(), text->end()).c_str()), 0, 100) : 100;
+}
+
+void SetVolume(int percent)
+{
+  console::SetVolume(percent);
+  if (Get("volume") != "last") return;
+  const std::string text = std::to_string(percent);
+  WriteFile(DataFolder() / "volume", text.data(), text.size());
+}
+
+std::string OverlayText(const char* english, int number)
+{
+  char text[256];
+  pogue_overlay_text(r.overlay, english, number, text, sizeof text);
+  return text;
+}
+
+void ShowDiscs()
+{
+  const int count = int(r.game.discs.size());
+  if (count < 2) return;
+  std::vector<std::string> names;
+  std::vector<const char*> choices;
+  for (int i = 0; i < count; ++i)
+  {
+    const int number = r.game.discs[size_t(i)].number;
+    names.push_back(OverlayText("Disc {number}", number ? number : i + 1));
+  }
+  for (const std::string& each : names) choices.push_back(each.c_str());
+  const std::string text = OverlayText("Change Disc", 0);
+  PogueOverlayItem item{};
+  item.id = DISC_ITEM;
+  item.text = text.c_str();
+  item.choices = choices.data();
+  item.choice_count = int32_t(choices.size());
+  item.chosen = r.disc;
+  pogue_overlay_set_item(r.overlay, &item);
+}
+
+// PCSX2 opens the tray for a second, which games look for
+void ChangeDisc(int disc)
+{
+  if (disc < 0 || disc >= int(r.game.discs.size()) || disc == r.disc) return;
+  if (console::ChangeDisc(r.game.discs[size_t(disc)].path)) r.disc = disc;
+  Log("disc: %d of %d", r.disc + 1, int(r.game.discs.size()));
+  std::lock_guard lock(picture::g_menu);
+  ShowDiscs();
+}
+
+// With the menu held
+void ShowSlot(int slot) { pogue_overlay_set_slot(r.overlay, slot, states::Time(slot)); }
+
+bool SaveState(int slot)
+{
+  const uint64_t start = SDL_GetTicks();
+  bool worked = false;
+  console::Do([&] { worked = states::Save(slot); });
+  Log("state %d: %s in %d ms", slot + 1, worked ? "saved" : "error not saved", int(SDL_GetTicks() - start));
+  std::lock_guard lock(picture::g_menu);
+  ShowSlot(slot);
+  return worked;
+}
+
+bool LoadState(int slot)
+{
+  const uint64_t start = SDL_GetTicks();
+  bool worked = false;
+  console::Do([&] { worked = states::Load(slot); });
+  Log("state %d: %s in %d ms", slot + 1, worked ? "loaded" : "error not loaded", int(SDL_GetTicks() - start));
+  return worked;
+}
+
+// Of the game alone, as it is in the window
+console::Picture TakePicture()
+{
+  int32_t x, y, width, height;
+  {
+    std::lock_guard lock(picture::g_menu);
+    pogue_overlay_picture_rect(r.overlay, &x, &y, &width, &height);
+  }
+  return console::TakePicture(width, height);
+}
+
+bool Screenshot()
+{
+  const char* folder = SDL_GetUserFolder(SDL_FOLDER_SCREENSHOTS);
+  if (!folder) folder = SDL_GetUserFolder(SDL_FOLDER_PICTURES);
+  const fs::path in = folder ? fs::path(folder) : DataFolder() / "screenshots";
+  std::error_code error;
+  fs::create_directories(in, error);
+  char time[32];
+  const std::time_t now = std::time(nullptr);
+  std::strftime(time, sizeof time, " %Y-%m-%d %H-%M-%S", std::localtime(&now));
+  std::string name = r.name.substr(0, 200);
+  while (!ValidUtf8(name)) name.pop_back();
+  for (char& c : name)
+    if (c == '/' || uint8_t(c) < ' ') c = '_';
+  if (name.empty() || name[0] == '.') name = "PlayStation 2" + name;
+  fs::path path = in / (name + time + ".png");
+  for (int i = 2; fs::exists(path, error); ++i) path = in / (name + time + " " + std::to_string(i) + ".png");
+  return console::SavePicture(TakePicture(), path);
+}
+
+void Answer(void (*how)(PogueOverlay*, bool), bool worked)
+{
+  std::lock_guard lock(picture::g_menu);
+  how(r.overlay, worked);
+}
+
+void DoActions()
+{
+  while (r.running)
+  {
+    // The menu isn't held while the console does something: the thread that draws needs it
+    PogueOverlayAction action;
+    {
+      std::lock_guard lock(picture::g_menu);
+      if (!pogue_overlay_sdl3_next_action(r.helper, &action)) break;
+    }
+    switch (action.type)
+    {
+      case POGUE_OVERLAY_MENU_OPENED: input::LetGo(); break;
+      case POGUE_OVERLAY_MENU_CLOSED: input::TakeUp(); break;
+      case POGUE_OVERLAY_SET_PAUSED:
+        r.paused = action.a;
+        console::SetPaused(r.paused);
+        break;
+      case POGUE_OVERLAY_SAVE_STATE: Answer(pogue_overlay_state_result, SaveState(action.a)); break;
+      case POGUE_OVERLAY_LOAD_STATE: Answer(pogue_overlay_state_result, LoadState(action.a)); break;
+      case POGUE_OVERLAY_SET_VOLUME: SetVolume(action.a); break;
+      case POGUE_OVERLAY_SCREENSHOT: Answer(pogue_overlay_screenshot_result, Screenshot()); break;
+      case POGUE_OVERLAY_HOST_ITEM:
+      {
+        if (uint32_t(action.a) != DISC_ITEM) break;
+        ChangeDisc(action.b);
+        std::lock_guard lock(picture::g_menu);
+        pogue_overlay_close(r.overlay);
+        break;
+      }
+      case POGUE_OVERLAY_QUIT: r.running = false; break;
+      default: break;
+    }
+  }
+}
+
+void DoEvent(const SDL_Event& event)
+{
+  if (event.type == SDL_EVENT_MOUSE_MOTION)
+  {
+    r.mouse_at = SDL_GetTicks();
+    if (r.mouse_hidden) SDL_ShowCursor(), r.mouse_hidden = false;
+  }
+  if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST) console::SetWindow(r.window);
+  if (event.type == SDL_EVENT_KEY_DOWN && (event.key.scancode == SDL_SCANCODE_F11 ||
+                                           (event.key.scancode == SDL_SCANCODE_RETURN && event.key.mod & SDL_KMOD_ALT)))
+  {
+    if (!event.key.repeat) SDL_SetWindowFullscreen(r.window, !(SDL_GetWindowFlags(r.window) & SDL_WINDOW_FULLSCREEN));
+    return;
+  }
+  // Controllers come and go whether or not the menu is open
+  if (event.type == SDL_EVENT_GAMEPAD_ADDED || event.type == SDL_EVENT_GAMEPAD_REMOVED) input::Event(event);
+  {
+    std::lock_guard lock(picture::g_menu);
+    if (pogue_overlay_sdl3_event(r.helper, &event)) return;
+  }
+  if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) r.running = false;
+  if (event.type != SDL_EVENT_GAMEPAD_ADDED && event.type != SDL_EVENT_GAMEPAD_REMOVED) input::Event(event);
+}
+
+void DoScript(const std::vector<std::string>& words)
+{
+  const std::string &what = words[0], &value = words.size() > 1 ? words[1] : what;
+  const int number = std::atoi(value.c_str());
+  if (what == "quit") r.running = false;
+  else if (what == "shot") console::SavePicture(words.size() > 2 ? console::TakePicture(std::atoi(words[2].c_str()), 4096) : TakePicture(), value);
+  else if (what == "save") SaveState(number - 1);
+  else if (what == "load") LoadState(number - 1);
+  else if (what == "disc") ChangeDisc(number - 1);
+  else if (what == "fast") r.fast = value == "on", console::SetFast(r.fast);
+  else if (what == "run") [[maybe_unused]] const int status = std::system(value.c_str());
+  else if (what == "menu")
+  {
+    std::lock_guard lock(picture::g_menu);
+    pogue_overlay_open(r.overlay);
+  }
+  else if (what == "crash") *static_cast<volatile int*>(nullptr) = 0;
+  else if (what == "term") raise(SIGTERM);
+  else if (what == "report")
+  {
+    const console::Report now = console::Measure();
+    Log("report: %.2f frames a second, %.1f %% speed, longest %.1f ms; busy: console %.0f %%, drawing %.0f %%, vectors %.0f %%, card %.0f %%",
+        now.fps, now.speed, now.longest, now.console, now.drawing, now.vector, now.card);
+  }
+  else Log("error script: %s?", what.c_str());
+}
+
+void Loop()
+{
+  while (r.running && !s_told_to_end)
+  {
+    if (!console::Running())
+    {
+      Log("error the console has stopped");
+      break;
+    }
+    SDL_Event event;
+    bool turn = false, moved = false;
+    if (script::Active())
+    {
+      // A turn is a frame of the game, however fast, or a sixtieth of a second while it is paused
+      turn = console::BeginTurn(16);
+      if (turn || r.paused) script::Run(DoScript);
+    }
+    else
+    {
+      int32_t change;
+      {
+        std::lock_guard lock(picture::g_menu);
+        change = pogue_overlay_next_change(r.overlay);
+      }
+      // Input goes to the game at once; nothing else moves but the menu
+      if (SDL_WaitEventTimeout(&event, change < 0 ? 100 : std::clamp(change, 4, 100))) DoEvent(event), moved = true;
+      moved |= change >= 0;
+    }
+    while (SDL_PollEvent(&event)) DoEvent(event), moved = true;
+    {
+      std::lock_guard lock(picture::g_menu);
+      pogue_overlay_sdl3_update(r.helper);
+    }
+    DoActions();
+    input::Update();
+    if (r.paused && (moved || script::Active())) console::Present();
+    if (turn) console::EndTurn();
+    bool in_menu;
+    {
+      std::lock_guard lock(picture::g_menu);
+      in_menu = pogue_overlay_has_input(r.overlay);
+    }
+    if (!r.mouse_hidden && !in_menu && SDL_GetTicks() - r.mouse_at > MOUSE_IDLE) SDL_HideCursor(), r.mouse_hidden = true;
+  }
+}
+
+bool OpenWindow(const Launch& launch)
+{
+  // Two thirds of the display, where 720 lines are too few or too many
+  int height = 720;
+  SDL_Rect display;
+  if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &display)) height = std::clamp(display.h * 2 / 3, 240, 1440);
+  const bool wide = r.wide || On("widescreen") || Get("picture_shape") == "16:9";
+  const SDL_PropertiesID all = SDL_CreateProperties();
+  SDL_SetStringProperty(all, SDL_PROP_WINDOW_CREATE_TITLE_STRING, r.name.c_str());
+  SDL_SetNumberProperty(all, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, wide ? height * 16 / 9 : height * 4 / 3);
+  SDL_SetNumberProperty(all, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
+  SDL_SetNumberProperty(all, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, Sint64(SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                        (launch.windowed ? 0 : SDL_WINDOW_FULLSCREEN) | pogue_overlay_sdl3_window_flags(r.overlay)));
+  // PCSX2 draws in it, not SDL
+  SDL_SetBooleanProperty(all, SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, true);
+  r.window = SDL_CreateWindowWithProperties(all);
+  SDL_DestroyProperties(all);
+  return r.window != nullptr;
+}
+
+void ChoosePatches(const Launch& launch)
+{
+  if (launch.patches.empty()) return;
+  const std::vector<Patch> all = PatchesToChoose(r.game.discs);
+  for (const std::string& name : launch.patches)
+  {
+    const auto it = std::find_if(all.begin(), all.end(), [&](const Patch& patch) { return patch.name == name; });
+    Log("patch: %s%s", name.c_str(), it == all.end() ? ": left out, this game has none of that name" : "");
+    if (it == all.end()) continue;
+    r.patches.push_back(name);
+    r.wide |= it->kind == "widescreen";
+  }
+}
+
+void MakeOverlay(const Launch& launch)
+{
+  PogueOverlaySettings settings;
+  pogue_overlay_settings_init(&settings);
+  if (!launch.title.empty() || !settings.title) settings.title = r.name.c_str();
+  else r.name = settings.title;
+  if (r.name.find_first_not_of(" \t\r\n") == r.name.npos) r.name = "PlayStation 2 game", settings.title = r.name.c_str();
+  settings.log = [](void*, const char* line) { Log("menu: %s", line); };
+  r.overlay = pogue_overlay_new(&settings);
+  if (settings.icon)
+    r.icon = SDL_LoadPNG(settings.icon);
+}
+
+// What a desktop calls the program: in its volume mixer, and where it lists what keeps the computer awake. Before SDL_Init, which asks
+// for that. (SDLAudioStream.cpp in the core still sets the hint SDL 2 had for the mixer, to "PCSX2": SDL 3 doesn't know it.)
+void NameForDesktop()
+{
+  SDL_SetAppMetadata(r.name.c_str(), nullptr, "pogue");
+  SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_NAME, r.name.c_str());
+}
+
+int End(int status)
+{
+  picture::SetMenu(nullptr);
+  input::Close();
+  if (r.helper) pogue_overlay_sdl3_detach(r.helper);
+  if (r.overlay) pogue_overlay_free(r.overlay);
+  if (r.window) SDL_DestroyWindow(r.window);
+  SDL_Quit();
+  return status;
+}
+
+} // namespace
+
+SDL_Window* Window() { return r.window; }
+
+int Play(const Launch& launch)
+{
+  const uint64_t started = SDL_GetTicks();
+  std::error_code error;
+  const fs::path data = DataFolder();
+  Problem problem;
+  int first = 0;
+  if (!ChooseDiscs(launch, &first, &problem)) return Fail(problem.code.c_str(), problem.message);
+  if (!script::Read()) return Fail("bad-script", "PS2_POGUE_SCRIPT can't be read");
+  if (launch.bios.empty()) return Fail("no-bios", "a PlayStation 2 BIOS is needed: --bios PATH");
+  if (!fs::exists(launch.bios, error)) return Fail("no-bios", "there is no BIOS at " + launch.bios);
+  const std::vector<Bios> bioses = FindBioses(launch.bios, r.game.discs[0].region);
+  if (bioses.empty() || !bioses[0].Usable()) return Fail("bad-bios", "not a console's whole PlayStation 2 BIOS: " + launch.bios);
+
+  const std::string id = r.game.discs[0].set;
+  const fs::path states_folder = data / "states" / id, cards_folder = data / "cards" / (Get("memory_cards") == "shared" ? "shared" : id);
+  for (const fs::path& folder : {data / "core", data / "patches", states_folder, cards_folder}) fs::create_directories(folder, error);
+  if (error || access(data.c_str(), W_OK) || access(states_folder.c_str(), W_OK) || access(cards_folder.c_str(), W_OK))
+    return Fail("data-folder", "can't write to " + data.string());
+  if (!cards::Lock(cards_folder)) return Fail("already-running", "the game is running already");
+  StartLog();
+  Log("ps2-pogue %s", PS2_POGUE_VERSION);
+  UseFixes(r.game.discs[0].serial);
+  ChoosePatches(launch);
+  Log("bios: %s, %s", bioses[0].id.c_str(), bioses[0].path.c_str());
+  const std::optional<fs::path> bios_folder = PlaceBios(bioses[0]);
+  if (!bios_folder) return Fail("data-folder", "can't write to " + data.string());
+  if (!cards::Prepare(On("second_card"))) return Fail("card-failed", "a memory card in " + cards_folder.string() + " can't be used");
+  r.name = !launch.title.empty() ? launch.title : r.game.discs[0].name;
+  r.disc = first;
+
+  HandleSignals();
+  SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+  MakeOverlay(launch);
+  NameForDesktop();
+  if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return Fail("no-window", std::string("no window can be shown: ") + SDL_GetError());
+  if (!OpenWindow(launch))
+  {
+    const std::string reason = SDL_GetError();
+    return Fail("no-window", "no window can be shown: " + reason), End(1);
+  }
+  r.helper = pogue_overlay_sdl3_attach(r.overlay, r.window);
+  if (r.icon) SDL_SetWindowIcon(r.window, r.icon), SDL_DestroySurface(r.icon);
+  SDL_SyncWindow(r.window);
+
+  script::Start();
+  input::Open(On("rumble"));
+  const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(r.window));
+  const graphics::Card card = graphics::Choose(Get("graphics_card") == "saving");
+  const Display display{mode ? int(float(mode->h) * mode->pixel_density) : 1080, mode && mode->refresh_rate > 0 ? mode->refresh_rate : 60, card.strong};
+  console::Start start;
+  start.game = r.game.discs[size_t(first)].path;
+  start.program = r.game.IsProgram();
+  start.bios_folder = *bios_folder;
+  start.cards_folder = cards_folder;
+  start.settings = CoreOptions(display);
+  start.patches = r.patches;
+  start.card = card.name;
+  start.fast = !On("frame_limit");
+  start.lock_step = script::Active();
+  const int volume = StoredVolume();
+  for (const char* name : {"StandardVolume", "FastForwardVolume"}) start.settings[{"SPU2/Output", name}] = std::to_string(volume);
+  const std::string& renderer = Get("renderer");
+  if (renderer != "auto") start.renderers = {renderer};
+  else if (card.name.empty()) start.renderers = {"opengl", "software"};
+  else start.renderers = {"vulkan", "opengl", "software"};
+  console::SetWindow(r.window);
+  picture::SetMenu(r.overlay);
+  picture::ShowRate(On("show_fps"));
+  if (const std::string reason = console::Boot(start); !reason.empty())
+  {
+    console::Stop();
+    return Fail("core-failed", "the game can't be started: " + reason), End(1);
+  }
+  Log("game: %s, %s, %d disc(s), %s, %d times the resolution, display %d lines at %.2f Hz, %s", id.c_str(), r.game.discs[0].name.c_str(),
+      int(r.game.discs.size()), console::Renderer().c_str(), ResolutionScale(display), display.lines, display.rate, SDL_GetCurrentVideoDriver());
+  console::Do([&] { states::Open(states_folder); });
+  {
+    std::lock_guard lock(picture::g_menu);
+    pogue_overlay_set_state_slots(r.overlay, states::SLOTS);
+    for (int slot = 0; slot < states::SLOTS; ++slot) ShowSlot(slot);
+    pogue_overlay_set_volume(r.overlay, volume);
+    pogue_overlay_set_screenshot(r.overlay, true);
+    ShowDiscs();
+  }
+  r.mouse_at = SDL_GetTicks();
+  Log("started in %d ms", int(SDL_GetTicks() - started));
+
+  Loop();
+
+  Log(s_told_to_end ? "told to end" : "ended");
+  const bool by_itself = r.running && !s_told_to_end;
+  if (by_itself) Fail("core-failed", "the game stopped by itself: log.txt says why");
+  picture::SetMenu(nullptr);
+  console::Stop();
+  if (!cards::Finish()) return Fail("card-not-saved", "a memory card can't be written to " + cards_folder.string()), End(1);
+  Log("stopped");
+  return End(by_itself);
+}
+
+} // namespace pogue
+
+// PCSX2 looks at every SIGSEGV first, since it uses them to watch the console's memory, and gives the others here
+bool CrashHandler::Install() { return true; }
+void CrashHandler::SetWriteDirectory(std::string_view) {}
+void CrashHandler::WriteDumpForCaller() {}
+void CrashHandler::CrashSignalHandler(int signal, siginfo_t*, void*) { pogue::Crashed(signal); }

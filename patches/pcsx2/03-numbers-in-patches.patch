@@ -1,0 +1,18 @@
+diff --git a/pcsx2/Patch.cpp b/pcsx2/Patch.cpp
+index 05be983331..3537ee5b56 100644
+--- a/pcsx2/Patch.cpp
++++ b/pcsx2/Patch.cpp
+@@ -1044,6 +1044,13 @@ void Patch::PatchFunc::dpatch(PatchGroup* group, const std::string_view cmd, con
+ 		return;
+ 	}
+ 
++	// The sum below must not wrap around
++	if (num_patterns.value() > pieces.size() || num_replacements.value() > pieces.size())
++	{
++		PATCH_ERROR("Too many of {} patterns and {} replacements", num_patterns.value(), num_replacements.value());
++		return;
++	}
++
+ 	if (pieces.size() != ((num_patterns.value() * 2) + (num_replacements.value() * 2) + 3))
+ 	{
+ 		PATCH_ERROR("Expected 2 fields for each {} patterns and {} replacements; found {}", num_patterns.value(), num_replacements.value(), pieces.size() - 2);

@@ -1,0 +1,35 @@
+// Controllers and the keyboard as the console's controllers.
+#pragma once
+
+#include "common.h"
+
+#include <SDL3/SDL.h>
+
+namespace pogue {
+
+// --player's DEVICE=N. Returns whether it makes sense
+bool AddPlayer(const std::string& value);
+int PrintControllers();
+
+namespace input {
+
+// How many players there are controllers for: as many as --player names, and at least one
+int Players();
+// The console's place for a player's controller: the first two in its sockets, or more on adapters (multitaps)
+int PlaceOf(int player);
+void Open(bool rumble);
+void Close();
+
+void Event(const SDL_Event& event);
+// The menu has the input: nothing is held, and nothing shakes
+void LetGo();
+// The game has it again: the sticks are where they are
+void TakeUp();
+
+// Once a turn of the main loop: shakes the controllers as the game last asked
+void Update();
+// On the thread the console runs on, once a frame: tells the console what is held
+void Feed();
+
+} // namespace input
+} // namespace pogue

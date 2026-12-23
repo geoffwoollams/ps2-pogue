@@ -1,0 +1,37 @@
+diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+index 1d77040963..fdc5beec6f 100644
+--- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
++++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+@@ -311,6 +311,8 @@ static float GetCurrentAspectRatioFloat(bool is_progressive)
+ 	}
+ }
+ 
++// ps2-pogue: a title bar is drawn over so many lines at the top of the window, and the picture goes under it
++int g_pogue_picture_top = 0;
+ static GSVector4 CalculateDrawDstRect(s32 window_width, s32 window_height, const GSVector4i& src_rect, const GSVector2i& src_size, GSDisplayAlignment alignment, bool flip_y, bool is_progressive)
+ {
+ 	const float f_width = static_cast<float>(window_width);
+@@ -661,9 +663,9 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
+ 		{
+ 			src_rect = CalculateDrawSrcRect(current, m_real_size);
+ 			src_uv = GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy();
+-			draw_rect = CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight(),
++			draw_rect = CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight() - g_pogue_picture_top,
+ 				src_rect, current->GetSize(), s_display_alignment, g_gs_device->UsesLowerLeftOrigin(),
+-				GetVideoMode() == GSVideoMode::SDTV_480P);
++				GetVideoMode() == GSVideoMode::SDTV_480P) + GSVector4(0.0f, g_gs_device->UsesLowerLeftOrigin() ? 0.0f : static_cast<float>(g_pogue_picture_top)).xyxy();
+ 			s_last_draw_rect = draw_rect;
+ 
+ 			if (GSConfig.CASMode != GSCASMode::Disabled)
+@@ -964,9 +966,9 @@ void GSRenderer::PresentCurrentFrame()
+ 		{
+ 			const GSVector4i src_rect(CalculateDrawSrcRect(current, m_real_size));
+ 			const GSVector4 src_uv(GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy());
+-			const GSVector4 draw_rect(CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight(),
++			const GSVector4 draw_rect(CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight() - g_pogue_picture_top,
+ 				src_rect, current->GetSize(), s_display_alignment, g_gs_device->UsesLowerLeftOrigin(),
+-				GetVideoMode() == GSVideoMode::SDTV_480P));
++				GetVideoMode() == GSVideoMode::SDTV_480P) + GSVector4(0.0f, g_gs_device->UsesLowerLeftOrigin() ? 0.0f : static_cast<float>(g_pogue_picture_top)).xyxy());
+ 			s_last_draw_rect = draw_rect;
+ 
+ 			const u64 current_time = Common::Timer::GetCurrentValue();
