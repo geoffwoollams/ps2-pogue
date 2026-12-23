@@ -2,6 +2,7 @@
 # Tests dist/ps2-pogue with small discs of its own (tests/images.py): no games, no window, no sound. About half a minute.
 # usage: [BIOS=FILE] tests/run.sh    What it made stays in build/tests/ to look at.
 # Without BIOS, the file of a console of yours, only what doesn't start a game is tested.
+# UINPUT=1 also tests with controllers that the whole computer sees while it runs (tests/players.py).
 # SLOWER=N gives each program N times as long (tests/aarch64.sh).
 cd "$(dirname "$0")/.." || exit 1
 slower=${SLOWER:-1} work=$PWD/build/${WORK:-tests} program=${PS2_POGUE:-$PWD/dist/ps2-pogue/ps2-pogue}
@@ -11,6 +12,8 @@ run=$(mktemp -d); chmod 700 "$run"; trap 'rm -rf "$run"' EXIT
 export XDG_RUNTIME_DIR=$run WAYLAND_DISPLAY=/nonexistent DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent PIPEWIRE_REMOTE=none \
     PULSE_SERVER=unix:/nonexistent ALSA_CONFIG_PATH=/nonexistent SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy
 unset DISPLAY XAUTHORITY
+# and no controllers but the script's and those of tests/players.py
+export SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0xffff/0xffff,0x1209/0x5052
 export PS2_POGUE_DATA=$work/none # not the player's own
 python3 tests/images.py "$work/discs"
 if command -v chdman > /dev/null; then
@@ -294,6 +297,63 @@ else grep "^FAILED" <<< "$lan"; grep -q "^network play: .* 0 failed" <<< "$lan" 
 netconf=$(SLOWER=$slower python3 -I tests/netconf.py "$program" "$work/discs/named/whatever.iso" "$game" "$BIOS" "$work/netconf" 2>&1)
 grep "^FAILED" <<< "$netconf"; grep -q "^network configuration: .* 0 failed" <<< "$netconf" && ok || bad "$netconf"
 touch "$work/4.done"; } > "$work/4.log" 2>&1 &
+
+{
+# who plays with what. Two controllers, the second by its id; "held" tells what the console hears, as PLAYER:BUTTON (6 is the cross)
+heard="pads 2
+fast on
+20 hold 1:cross
+30 held
+40 release 1:cross
+50 hold 2:cross
+60 held
+70 release 2:cross
+80 keydown Space
+90 held
+100 keyup Space
+110 shake 1
+130 shake 1 off"
+after="
+150 hold 1:select
+151 hold 1:circle
+160 release 1:circle
+161 release 1:select
+180 hold 2:cross
+190 held
+200 quit"
+hears() { # NAME WHAT-WAS-HELD CONTROLLERS-THAT-SHOOK
+    local got shook; got=$(sed -n 's/^held: //p' "$work/$1/data/log.txt" | paste -sd,)
+    shook=$(sed -n 's/^script: rumble 65535 65535 .*, //p' "$work/$1/data/log.txt" | sort -u | paste -sd,)
+    [ "$got" = "$2" ] && ok || bad "$1: the console heard $got, not $2"
+    [ "$shook" = "$3" ] && ok || bad "$1: \"$shook\" shook, not \"$3\""
+}
+play everybody "$game" 0 <<< "$heard
+140 quit"
+hears everybody 1:6,1:6,1:6 "Script 1,Script 2"
+id=$(sed -n 's/^controller: \(ff00[^,]*\), .*/\1/p' "$work/everybody/data/log.txt" | sed -n 2p) # ff: one that SDL makes
+play two "$game" 0 --player "$id=2" <<< "$heard
+140 quit"
+hears two 1:6,2:6,1:6 "Script 1"
+# the first one's View and B don't open this one's menu, which would keep the cross for itself
+play only "$game" 0 --only-players --player "$id=1" <<< "$heard$after"
+hears only nothing,1:6,nothing,1:6 "Script 2"
+play only-keys "$game" 0 --only-players --player keyboard=1 <<< "$heard$after"
+hears only-keys nothing,nothing,1:6,nothing ""
+play only-nobody "$game" 0 --set only_players=on <<< "$heard$after"
+hears only-nobody nothing,nothing,nothing,nothing ""
+# its window inside another program's
+if python3 -c 'import ctypes; ctypes.CDLL("libX11.so.6")' 2> /dev/null; then
+    parts=$(SLOWER=$slower xvfb-run -a -s "-screen 0 1280x800x24" env SDL_VIDEO_DRIVER=x11 LIBGL_ALWAYS_SOFTWARE=1 \
+        python3 tests/parts.py "$program" "$game" "$BIOS" "$work/parts" 2>&1)
+    grep "^FAILED" <<< "$parts"; grep -q "^parts: .* 0 failed" <<< "$parts" && ok || bad "$parts"
+fi
+SCREEN_FOR="$xvfb POGUE_WINDOW_PARENT=12345" play no-parent "$game" 1 <<< "1 quit"; code no-parent no-window
+SCREEN_FOR="$xvfb POGUE_WINDOW_PARENT=" play empty-parent "$game" 0 <<< "1 quit"
+if [ -n "${UINPUT:-}" ]; then
+    players=$(SLOWER=$slower $xvfb python3 tests/players.py "$program" "$game" "$BIOS" "$work/players" 2>&1)
+    grep "^FAILED" <<< "$players"; grep -q "^players: .* 0 failed" <<< "$players" && ok || bad "$players"
+fi
+touch "$work/5.done"; } > "$work/5.log" 2>&1 &
 wait
 not_in_log starts "lan:" # a game that doesn't use the network opens nothing
 names=$(SLOWER=$slower "$PWD/tests/names.sh" "$program" "$game" "$BIOS" 2>&1)
@@ -306,7 +366,7 @@ else echo "no BIOS given: nothing was started"; fi
 "$program" controllers > "$work/controllers.json" && [ "$(json "$work/controllers.json" 'type(d).__name__')" = list ] && ok || bad controllers
 after=$(cd "$work/discs" && find . | sort | xargs -d '\n' stat -c '%n %s %Y' | sha256sum)
 [ "$before" = "$after" ] && ok || bad "something was written beside the discs"
-for n in 1 2 3 4; do
+for n in 1 2 3 4 5; do
     [ -f "$work/$n.log" ] || continue
     cat "$work/$n.log"
     [ -e "$work/$n.done" ] || bad "part $n of the tests stopped in the middle"

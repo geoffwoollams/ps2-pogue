@@ -33,6 +33,7 @@ static constexpr char USAGE[] =
   "      --title NAME         the window's title\n"
   "      --disc PATH          a disc of the game's set, in order; once for each\n"
   "      --player DEVICE=N    gives a controller's id, or keyboard, to player N; the rest are player 1's\n"
+  "      --only-players       uses nothing but the devices --player names, in front or not\n"
   "      --windowed           starts in a window rather than full screen\n"
   "      --set NAME=VALUE     a setting\n"
   "      --patch NAME         uses one of the game's patches; once for each\n"
@@ -263,6 +264,11 @@ static int Main(int argc, char** argv)
     if (arg == "--windowed")
     {
       launch.windowed = true;
+      continue;
+    }
+    if (arg == "--only-players")
+    {
+      Set("only_players=on");
       continue;
     }
     if (arg.compare(0, 2, "--") != 0)

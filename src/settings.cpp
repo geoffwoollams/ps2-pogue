@@ -39,6 +39,7 @@ const Setting SETTINGS[] = {
   {"fast_boot", "on", SWITCH, 0, 0, "Straight to the game, without the console's start"},
   {"fast_loading", "off", SWITCH, 0, 0, "The disc is read faster; a few games have trouble with it"},
   {"rumble", "on", SWITCH, 0, 0, "The controller shakes"},
+  {"only_players", "off", SWITCH, 0, 0, "Nothing but the devices --player names is used, in front or not; the same as --only-players"},
   {"lan_play", "on", SWITCH, 0, 0, "Games with a mode for several consoles find the others on this computer's networks, VPNs too"},
   {"lan_peers", "", {}, 0, 0, "Addresses or names of other computers to play with that can't be found by themselves, separated by commas"},
   {"memory_cards", "game", {"game", "shared"}, 0, 0, "A memory card for each game, or one for all"},

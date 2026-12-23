@@ -1,4 +1,5 @@
 #include "input.h"
+#include "settings.h"
 
 // PCSX2's controllers
 #include "PrecompiledHeader.h"
@@ -9,8 +10,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
+#include <regex>
 
 namespace pogue {
 
@@ -82,6 +86,7 @@ std::map<std::string, int> s_players; // a device's id: its port
 std::map<SDL_JoystickID, Device> s_devices; // 0: the keyboard
 std::mutex s_lock;  // for the two above and the two below: the console asks on a thread of its own
 bool s_rumble;
+bool s_only; // --only-players: a device that wasn't named is another copy's
 uint16_t s_asked[PORTS][2]; // how strongly the game wants each to shake
 
 int PortOf(const std::string& id)
@@ -90,24 +95,117 @@ int PortOf(const std::string& id)
   return it == s_players.end() ? 0 : it->second;
 }
 
-// The controller's model, and which of several alike it is: the same next time
-std::string IdOf(SDL_JoystickID joystick)
+bool Named(const std::string& id) { return !s_only || s_players.count(id); }
+
+// What tells a controller from others of its model, in every program and after it was unplugged. (SDL's own order is that in which a
+// program came to know them.)
+struct Mark
+{
+  std::string at;     // where it is plugged in
+  std::string serial; // its own number or address, if it tells one
+  int number = 0;     // the system's for it, which is another each time: only for those with nothing else
+
+  auto All() const { return std::tie(at, serial, number); }
+};
+
+std::string FirstLine(const fs::path& path)
+{
+  std::string line;
+  std::ifstream file(path);
+  std::getline(file, line);
+  return line;
+}
+
+Mark MarkOf(SDL_JoystickID joystick)
+{
+  Mark mark;
+  const char* path = SDL_GetJoystickPathForID(joystick);
+  if (!path) return mark;
+  mark.at = path;
+  const std::string name = fs::path(path).filename().string();
+  const size_t digit = name.find_first_of("0123456789");
+  if (digit == name.npos) return mark;
+  const std::string kind = name.substr(0, digit);
+  if (kind != "event" && kind != "hidraw") return mark;
+  mark.number = std::atoi(name.c_str() + digit);
+  const fs::path device = fs::path("/sys/class") / (kind == "event" ? "input" : kind) / name / "device";
+  if (kind == "event") mark.at = FirstLine(device / "phys"), mark.serial = FirstLine(device / "uniq");
+  else
+  {
+    mark.at.clear();
+    std::ifstream file(device / "uevent");
+    for (std::string line; std::getline(file, line);)
+      if (line.rfind("HID_PHYS=", 0) == 0) mark.at = line.substr(9);
+      else if (line.rfind("HID_UNIQ=", 0) == 0) mark.serial = line.substr(9);
+  }
+  // A receiver for several has one name for all of them, but each is an interface of its own (1-2:1.0)
+  std::error_code error;
+  const std::string full = fs::canonical(device, error).string();
+  static const std::regex interface("/[0-9]+-[0-9.]+:[0-9]+\\.[0-9]+");
+  std::string last;
+  for (std::sregex_iterator it(full.begin(), full.end(), interface), end; it != end; ++it) last = it->str();
+  mark.at += last;
+  return mark;
+}
+
+struct Twin
+{
+  Mark mark;
+  SDL_JoystickID joystick; // 0: not plugged in now
+};
+std::map<std::string, std::vector<Twin>> s_twins; // the controllers there are or were, by model: the first is ID, the next ID#2
+
+std::string ModelOf(SDL_JoystickID joystick)
 {
   char guid[33];
   SDL_GUIDToString(SDL_GetJoystickGUIDForID(joystick), guid, sizeof guid);
-  std::string id = guid;
-  for (int count = 2; std::any_of(s_devices.begin(), s_devices.end(), [&](const auto& d) { return d.second.id == id; }); ++count)
-    id = std::string(guid) + "#" + std::to_string(count);
-  return id;
+  return guid;
+}
+
+// Those there are at the start, in an order that is the same in every program
+void Number(const SDL_JoystickID* all, int count)
+{
+  for (int i = 0; i < count; ++i) s_twins[ModelOf(all[i])].push_back({MarkOf(all[i]), all[i]});
+  for (auto& [model, twins] : s_twins)
+    std::stable_sort(twins.begin(), twins.end(), [](const Twin& a, const Twin& b) { return a.mark.All() < b.mark.All(); });
+}
+
+// The controller's model, and which of several alike it is. One that comes back is who it was; one that wasn't there takes the place
+// of one that is gone, but with --only-players only if it can be no other than that one
+std::string IdOf(SDL_JoystickID joystick)
+{
+  const std::string model = ModelOf(joystick);
+  std::vector<Twin>& twins = s_twins[model];
+  auto it = std::find_if(twins.begin(), twins.end(), [&](const Twin& twin) { return twin.joystick == joystick; });
+  if (it == twins.end())
+  {
+    const Mark mark = MarkOf(joystick);
+    const auto find = [&](auto like) {
+      if (it == twins.end()) it = std::find_if(twins.begin(), twins.end(), [&](const Twin& twin) { return !twin.joystick && like(twin.mark); });
+    };
+    find([&](const Mark& gone) { return gone.at == mark.at && gone.serial == mark.serial; });
+    find([&](const Mark& gone) { return !mark.serial.empty() && gone.serial == mark.serial; });
+    const auto away = std::count_if(twins.begin(), twins.end(), [](const Twin& twin) { return !twin.joystick; });
+    find([&](const Mark& gone) { return !s_only || (away == 1 && (mark.serial.empty() || gone.serial.empty())); });
+    if (it == twins.end()) it = twins.insert(it, Twin{});
+    *it = {mark, joystick};
+  }
+  const auto place = it - twins.begin();
+  return place ? model + "#" + std::to_string(place + 1) : model;
 }
 
 void Add(SDL_JoystickID joystick)
 {
   if (s_devices.count(joystick)) return;
   Device device;
+  device.id = IdOf(joystick);
+  if (!Named(device.id))
+  {
+    Log("controller: %s, not for this copy", device.id.c_str());
+    return;
+  }
   device.gamepad = SDL_OpenGamepad(joystick);
   if (!device.gamepad) return;
-  device.id = IdOf(joystick);
   device.port = PortOf(device.id);
   const char* name = SDL_GetGamepadName(device.gamepad);
   Log("controller: %s, %s, player %d", device.id.c_str(), name ? name : "", device.port + 1);
@@ -144,12 +242,11 @@ int PrintControllers()
   json.Open('[');
   int count = 0;
   SDL_JoystickID* all = SDL_GetGamepads(&count);
+  Number(all, count);
   for (int i = 0; i < count; ++i)
   {
-    Device& device = s_devices[all[i]];
-    device.id = IdOf(all[i]);
     const char* name = SDL_GetGamepadNameForID(all[i]);
-    json.Open('{').Key("id").Text(device.id).Key("name").Text(name ? name : "").Close('}');
+    json.Open('{').Key("id").Text(IdOf(all[i])).Key("name").Text(name ? name : "").Close('}');
   }
   SDL_free(all);
   json.Close(']').Print();
@@ -170,11 +267,13 @@ void Open(bool rumble)
 {
   std::lock_guard lock(s_lock);
   s_rumble = rumble;
+  s_only = On("only_players");
   s_devices[0].id = "keyboard";
   s_devices[0].port = PortOf("keyboard");
   if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) Log("warning controllers: %s", SDL_GetError());
   int count = 0;
   SDL_JoystickID* all = SDL_GetGamepads(&count);
+  Number(all, count);
   for (int i = 0; i < count; ++i) Add(all[i]);
   SDL_free(all);
 }
@@ -186,6 +285,21 @@ void Close()
   for (auto& [id, device] : s_devices)
     if (device.gamepad) SDL_CloseGamepad(device.gamepad);
   s_devices.clear();
+  s_twins.clear();
+}
+
+bool Ours(const SDL_Event& event)
+{
+  if (event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION && event.type <= SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED)
+  {
+    std::lock_guard lock(s_lock);
+    return !s_only || event.type == SDL_EVENT_GAMEPAD_REMOVED || s_devices.count(event.gdevice.which);
+  }
+  // Keys, the mouse, fingers and pens: they go together
+  const bool typed = event.type >= SDL_EVENT_KEY_DOWN && event.type < SDL_EVENT_JOYSTICK_AXIS_MOTION;
+  const bool touched = event.type >= SDL_EVENT_FINGER_DOWN && event.type <= SDL_EVENT_FINGER_CANCELED;
+  const bool drawn = event.type >= SDL_EVENT_PEN_PROXIMITY_IN && event.type <= SDL_EVENT_PEN_AXIS;
+  return !(typed || touched || drawn) || Named("keyboard");
 }
 
 void Event(const SDL_Event& event)
@@ -195,6 +309,9 @@ void Event(const SDL_Event& event)
   {
     case SDL_EVENT_GAMEPAD_ADDED: Add(event.gdevice.which); break;
     case SDL_EVENT_GAMEPAD_REMOVED:
+      for (auto& [model, twins] : s_twins)
+        for (Twin& twin : twins)
+          if (twin.joystick == event.gdevice.which) twin.joystick = 0;
       if (const auto it = s_devices.find(event.gdevice.which); it != s_devices.end())
       {
         SDL_CloseGamepad(it->second.gamepad);
@@ -270,10 +387,22 @@ void Update()
     if (device.gamepad) Shake(device, s_asked[device.port][0], s_asked[device.port][1]);
 }
 
+static float before[PORTS][Pad2::LENGTH]; // what the console was last told
+
+std::string Held()
+{
+  std::string text;
+  for (int player = 0; player < Players(); ++player)
+    for (int button = 0; button < Pad2::LENGTH; ++button)
+      if (before[player][button] > 0.5f) text += " " + std::to_string(player + 1) + ":" + std::to_string(button);
+  return text.empty() ? " nothing" : text;
+}
+
+void Ask(int player, float strength) { InputManager::SetPadVibrationIntensity(u32(PlaceOf(player)), strength, strength); }
+
 void Feed()
 {
   float held[PORTS][Pad2::LENGTH] = {};
-  static float before[PORTS][Pad2::LENGTH];
   {
     std::lock_guard lock(s_lock);
     for (const auto& [id, device] : s_devices)

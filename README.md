@@ -29,6 +29,7 @@ ps2-pogue launch PATH --bios PATH  # shows the game, returns when it ends
     --title NAME         the window's title
     --disc PATH          a disc of the game's set, in order; once for each
     --player DEVICE=N    gives a controller's id, or keyboard, to player N; the rest are player 1's
+    --only-players       uses nothing but the devices --player names, in front or not
     --windowed           starts in a window rather than full screen
     --set NAME=VALUE     a setting
     --patch NAME         uses one of the game's patches; once for each

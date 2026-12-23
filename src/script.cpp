@@ -1,6 +1,7 @@
 #include "script.h"
 
 #include "game.h"
+#include "settings.h"
 
 #include <SDL3/SDL.h>
 
@@ -41,8 +42,9 @@ SDL_Joystick* AddPad(int number)
   pad.naxes = SDL_GAMEPAD_AXIS_COUNT;
   pad.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
   pad.name = names[number].c_str();
-  pad.Rumble = [](void*, Uint16 strong, Uint16 weak) {
-    Log("script: rumble %u %u at turn %ld", strong, weak, s_turn);
+  pad.userdata = const_cast<std::string*>(&names[number]);
+  pad.Rumble = [](void* name, Uint16 strong, Uint16 weak) {
+    Log("script: rumble %u %u at turn %ld, %s", strong, weak, s_turn, static_cast<std::string*>(name)->c_str());
     return true;
   };
   return SDL_OpenJoystick(SDL_AttachVirtualJoystick(&pad));
@@ -137,7 +139,7 @@ bool Read()
   if (!s_file) return false;
   s_active = true;
   ReadLines();
-  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+  if (!On("only_players")) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1"); // (which sets it itself)
   return true;
 }
 

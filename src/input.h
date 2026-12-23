@@ -20,6 +20,8 @@ int PlaceOf(int player);
 void Open(bool rumble);
 void Close();
 
+// Whether it is from a device this copy listens to: with --only-players just those that --player names
+bool Ours(const SDL_Event& event);
 void Event(const SDL_Event& event);
 // The menu has the input: nothing is held, and nothing shakes
 void LetGo();
@@ -30,6 +32,10 @@ void TakeUp();
 void Update();
 // On the thread the console runs on, once a frame: tells the console what is held
 void Feed();
+
+// For scripts: the buttons the console was last told of, as PLAYER:BUTTON, and a game that shakes a controller
+std::string Held();
+void Ask(int player, float strength);
 
 } // namespace input
 } // namespace pogue
