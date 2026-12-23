@@ -58,6 +58,8 @@ What goes wrong is told as `{"error": {"code": ..., "message": ...}}` with exit 
 | `fast_boot=on` | `off`: the console's own start first |
 | `fast_loading=off` | `on`: the disc is read faster |
 | `rumble=on` | |
+| `lan_play=on` | `off`: games can't use the network |
+| `lan_peers=` | addresses or names of computers to play with that aren't found by themselves, separated by commas |
 | `memory_cards=game` | `shared`: one card for all games |
 | `second_card=off` | `on`: a card in the second slot |
 | `show_fps=off` | |
@@ -83,6 +85,15 @@ where they come from, and they go into `patches/` in the data folder.
 The menu (save and load state, change disc, volume, screenshot, quit) opens with the Guide button, View+B, or Shift+Esc. F11 or
 Alt+Enter goes in and out of full screen. Keys: arrows for the direction pad, WASD and IJKL for the sticks, Space, C, R
 and F for cross, circle, square and triangle, Q and E for L1 and R1, Z and X for L2 and R2, Enter for start, Tab for select.
+
+### Playing with others
+
+Games for several consoles on a local network find each other by themselves, on one computer, a local network or a VPN such as Tailscale or
+WireGuard: choose the game's own mode for it on each. `lan_peers` names computers that can't be found that way, on one side only. The game
+isn't paused by the menu while it is played with others. A firewall has to let the UDP ports 27520 to 27527 through.
+
+In Gran Turismo 4 this is Arcade Mode's Multi-LAN Race. One player has to be the host: Options, LAN Settings, Host, and the number of players.
+Its races get slower when the way to the others takes long, from about 50 ms there and back; Network Traffic: Light, in the same place, helps.
 
 ### Files
 

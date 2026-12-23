@@ -11,13 +11,60 @@ import zlib
 out = sys.argv[1]
 
 
-def program():
+def bridge():
+    """Goes on with the network adapter instead: whoever sends the console a frame of type 88B5 has the frame in it sent on, and
+    gets every other frame that comes, in one of type 88B5. The length is after the type, and the frame after that. It starts by
+    sending a frame of its own, from an address that isn't the adapter's (tests/lan.py)."""
+    zero, dev, buf, head, rxi, txi, a, b, c, src, dst, n, peer, bd = 0, 16, 17, 18, 19, 20, 8, 9, 10, 11, 12, 13, 21, 14
+    lui, ori, addiu, andi, lw, sw, lbu, sb, lhu, sh, beq, bne = 15, 13, 9, 12, 35, 43, 36, 40, 37, 41, 4, 5
+    code, labels, jumps = [], {}, []
+    def i(op, rs, rt, value): code.append(op << 26 | rs << 21 | rt << 16 | value & 0xFFFF)
+    def add(rd, rs, rt): code.append(rs << 21 | rt << 16 | rd << 11 | 0x21)
+    def shift(rd, rt, by): code.append(rt << 16 | rd << 11 | abs(by) << 6 | (0 if by > 0 else 2))
+    def go(op, rs, rt, label): jumps.append((len(code), label)); i(op, rs, rt, 0); code.append(0)
+    def label(name): labels[name] = len(code)
+    i(lui, 0, dev, 0xB400); i(lui, 0, buf, 0x0020); i(lui, 0, head, 0x0021)
+    add(rxi, zero, zero); add(txi, zero, zero); add(peer, zero, zero)
+    i(addiu, zero, a, 1); i(sb, dev, a, 0x1000); i(sb, dev, a, 0x1030); i(sb, dev, zero, 0x0102)      # both queues are empty
+    i(ori, zero, b, 0x8000); i(addiu, dev, c, 0x3200); i(addiu, dev, n, 0x3400)
+    label("empty"); i(sh, c, b, 0); i(sh, c, zero, -0x200); i(addiu, c, c, 8); go(bne, c, n, "empty")
+    for at, word in enumerate((0xFFFFFFFF, 0x0400FFFF, 0x0100001F, 0x01000608)):
+        i(lui, 0, a, word >> 16); i(ori, a, a, word); i(sw, buf, a, at * 4)
+    for at in range(16, 60, 4): i(sw, buf, zero, at)
+    add(src, buf, zero); i(addiu, zero, n, 60)
+
+    label("send")                                                                                  # n bytes from src
+    i(lw, dev, a, 0x1004); i(andi, txi, b, 63); shift(b, b, 3); add(bd, dev, b)
+    i(sh, bd, n, 0x3004); i(addiu, a, a, 0x1000); i(sh, bd, a, 0x3006)
+    i(addiu, n, c, 3); shift(c, c, -2)
+    label("out"); i(lw, src, a, 0); i(sw, dev, a, 0x1100); i(addiu, src, src, 4); i(addiu, c, c, -1); go(bne, c, zero, "out")
+    i(ori, zero, a, 0x8000); i(sh, bd, a, 0x3000); i(sb, dev, a, 0x1010); i(sw, dev, a, 0x2008); i(addiu, txi, txi, 1)
+
+    label("wait")
+    i(lbu, dev, a, 0x103C); go(beq, a, zero, "wait")
+    i(andi, rxi, b, 63); shift(b, b, 3); add(bd, dev, b); i(lhu, bd, n, 0x3204)
+    i(addiu, n, c, 3); shift(c, c, -2); add(dst, buf, zero)
+    label("in"); i(lw, dev, a, 0x1200); i(sw, dst, a, 0); i(addiu, dst, dst, 4); i(addiu, c, c, -1); go(bne, c, zero, "in")
+    i(ori, zero, a, 0x8000); i(sh, bd, a, 0x3200); i(sb, dev, a, 0x1040); i(addiu, rxi, rxi, 1)
+    i(lhu, buf, a, 12); i(ori, zero, b, 0xB588); go(bne, a, b, "other")
+    for at in range(0, 6, 2): i(lhu, buf, a, 6 + at); i(sh, head, a, at); i(lhu, buf, a, at); i(sh, head, a, 6 + at)
+    i(sh, head, b, 12); i(addiu, zero, peer, 1)
+    i(lhu, buf, n, 14); i(addiu, buf, src, 16); go(bne, n, zero, "send"); go(beq, zero, zero, "wait")
+    label("other"); go(beq, peer, zero, "wait")
+    i(sh, head, n, 14); i(addiu, buf, src, -16)
+    for at in range(0, 16, 4): i(lw, head, a, at); i(sw, src, a, at)
+    i(addiu, n, n, 16); go(beq, zero, zero, "send")
+    for at, name in jumps: code[at] |= labels[name] - at - 1 & 0xFFFF
+    return code
+
+
+def program(network=False):
     """An ELF for the console's main processor: shows a 640x224 picture for NTSC, and fills it with one more colour each
     time round. It uses nothing but the kernel's call for the video mode."""
     def i(op, rs, rt, value): return op << 26 | rs << 21 | rt << 16 | value & 0xFFFF
     zero, v1, a0, a1, a2, t0, t1, t2, t3, s0, s1, sp = 0, 3, 4, 5, 6, 8, 9, 10, 11, 16, 17, 29
     lui, ori, addiu, lw, sw, bne, lq, sq, ld, sd = 15, 13, 9, 35, 43, 5, 30, 31, 55, 63
-    base, data = 0x00100000, 0x00100400
+    base, data = 0x00100000, 0x00100800 if network else 0x00100400
     screen = 0x1200
     values = [
         (0x0000, 0xFF66),                                                             # PMODE: the second picture
@@ -47,6 +94,7 @@ def program():
         i(lui, 0, t2, 0x20), i(addiu, t2, t2, -1), 0, 0, 0, i(bne, t2, zero, -5), 0,
     ]
     code += [i(4, 0, 0, loop - len(code) - 1), 0]
+    if network: code[loop + 2 * (len(packet) // 16):] = bridge()
     body = b"".join(struct.pack("<I", w) for w in code).ljust(data - base, b"\0") + block + packet
     head = b"\x7fELF\1\1\1" + bytes(9)
     head += struct.pack("<HHIIIIIHHHHHH", 2, 8, 1, base, 52, 0, 0x20924001, 52, 32, 1, 40, 0, 0)
@@ -142,9 +190,9 @@ def cue(name, track="MODE2/2352"):
     write(name + ".cue", f'FILE "{os.path.basename(name)}.bin" BINARY\n  TRACK 01 {track}\n    INDEX 01 00:00:00\n'.encode())
 
 
-def disc(serial):
+def disc(serial, network=False):
     line = b"BOOT2 = cdrom0:\\" + serial + b";1\r\nVER = 1.00\r\nVMODE = NTSC\r\n"
-    return sectors([(b"SYSTEM.CNF", line), (serial, program())])
+    return sectors([(b"SYSTEM.CNF", line), (serial, program(network))])
 
 
 one = b"".join(disc(b"SLES_999.01"))
@@ -157,6 +205,7 @@ write("gz/Test Game (Europe).iso.gz", gzip.compress(one))
 write("program/Test Program.elf", program())
 write("set/Two Discs (Europe) (Disc 1).iso", b"".join(disc(b"SLES_999.02")))
 write("set/Two Discs (Europe) (Disc 2).iso", b"".join(disc(b"SLES_999.03")))
+write("network/Network (Europe).iso", b"".join(disc(b"SLES_999.10", True)))
 write("named/whatever.iso", b"".join(disc(b"SCUS_973.28")))
 
 ps1 = sectors([(b"SYSTEM.CNF", b"BOOT = cdrom:\\SLES_999.01;1\r\n"), (b"SLES_999.01", b"PS-X EXE")])

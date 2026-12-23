@@ -13,10 +13,13 @@ struct Setting
 {
   const char* name;
   const char* fallback;
-  std::vector<const char*> values; // empty: a number from `least` to `most`
+  std::vector<const char*> values; // empty: a number from `least` to `most`, or a text if both are 0
   int least, most;
   const char* about;
+  bool IsText() const { return values.empty() && !most; }
 };
+
+constexpr size_t LONGEST_TEXT = 4000;
 
 const std::vector<const char*> SWITCH = {"on", "off"};
 
@@ -36,6 +39,8 @@ const Setting SETTINGS[] = {
   {"fast_boot", "on", SWITCH, 0, 0, "Straight to the game, without the console's start"},
   {"fast_loading", "off", SWITCH, 0, 0, "The disc is read faster; a few games have trouble with it"},
   {"rumble", "on", SWITCH, 0, 0, "The controller shakes"},
+  {"lan_play", "on", SWITCH, 0, 0, "Games with a mode for several consoles find the others on this computer's networks, VPNs too"},
+  {"lan_peers", "", {}, 0, 0, "Addresses or names of other computers to play with that can't be found by themselves, separated by commas"},
   {"memory_cards", "game", {"game", "shared"}, 0, 0, "A memory card for each game, or one for all"},
   {"second_card", "off", SWITCH, 0, 0, "A memory card in the second slot too"},
   {"show_fps", "off", SWITCH, 0, 0, "Frames a second in a corner of the picture"},
@@ -68,6 +73,11 @@ std::string Set(const std::string& text)
     {
       if (std::none_of(setting->values.begin(), setting->values.end(), [&](const char* v) { return value == v; }))
         return name + " can't be " + value;
+    }
+    else if (setting->IsText())
+    {
+      if (value.size() > LONGEST_TEXT || std::any_of(value.begin(), value.end(), [](unsigned char c) { return c < ' ' || c > '~'; }))
+        return name + " can't be that";
     }
     else if (value.empty() || value.size() > 3 || value.find_first_not_of("0123456789") != value.npos ||
              std::atoi(value.c_str()) < setting->least || std::atoi(value.c_str()) > setting->most)
@@ -106,7 +116,8 @@ int PrintSettings()
   for (const Setting& setting : SETTINGS)
   {
     json.Open('{').Key("name").Text(setting.name).Key("default").Text(setting.fallback);
-    if (setting.values.empty()) json.Key("least").Number(setting.least).Key("most").Number(setting.most);
+    if (setting.IsText()) json.Key("text").Bool(true);
+    else if (setting.values.empty()) json.Key("least").Number(setting.least).Key("most").Number(setting.most);
     else
     {
       json.Key("values").Open('[');
@@ -160,6 +171,9 @@ CoreSettings CoreOptions(const Display& display)
     {{"EmuCore", "BackupSavestate"}, "false"},
     {{"EmuCore/Speedhacks", "fastCDVD"}, yes(On("fast_loading"))},
     {{"Framerate", "NominalScalar"}, std::to_string(std::atoi(Get("speed").c_str()) / 100.0)},
+    // (what PCSX2 calls that is lan.cpp here)
+    {{"DEV9/Eth", "EthEnable"}, yes(On("lan_play"))},
+    {{"DEV9/Eth", "EthApi"}, "PCAP Switched"},
     {{"SPU2/Output", "Backend"}, "SDL"},
     // PCSX2's 50 can run dry
     {{"SPU2/Output", "BufferMS"}, "100"},

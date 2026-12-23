@@ -6,6 +6,8 @@
 #include "discs.h"
 #include "graphics.h"
 #include "input.h"
+#include "lan.h"
+#include "netconf.h"
 #include "patches.h"
 #include "picture.h"
 #include "script.h"
@@ -30,6 +32,7 @@ namespace {
 
 constexpr uint64_t MOUSE_IDLE = 3000; // milliseconds
 constexpr uint32_t DISC_ITEM = 1;
+constexpr uint64_t LONGEST_QUIET = 30000; // milliseconds in which linked consoles may say nothing in the middle of a match
 
 volatile std::sig_atomic_t s_told_to_end;
 
@@ -45,6 +48,8 @@ struct Runner
   std::vector<std::string> patches; // chosen, and there
   bool wide = false;                // one of them is for a wider picture
   bool running = true, paused = false;
+  bool menu_pauses = false;  // the menu is open
+  uint64_t linked_at = 0;    // when the game was last being played with other consoles
   bool fast = false; // as fast as it goes: for tests
   uint64_t mouse_at = 0;
   bool mouse_hidden = false;
@@ -232,6 +237,27 @@ void Answer(void (*how)(PogueOverlay*, bool), bool worked)
   how(r.overlay, worked);
 }
 
+// The menu pauses the game, but not one played with other consoles: they don't wait, and would drop this one. A match may be
+// quiet for a while, and one paused then would stay quiet, so it has to be over for longer than that
+void Pause()
+{
+  const uint64_t now = SDL_GetTicks();
+  if (lan::Linked())
+  {
+    if (!r.linked_at) Log("playing with other consoles");
+    r.linked_at = now;
+  }
+  else if (r.linked_at && now - r.linked_at > LONGEST_QUIET)
+  {
+    Log("no longer playing with other consoles");
+    r.linked_at = 0;
+  }
+  const bool pause = r.menu_pauses && !r.linked_at;
+  if (pause == r.paused) return;
+  r.paused = pause;
+  console::SetPaused(pause);
+}
+
 void DoActions()
 {
   while (r.running)
@@ -247,8 +273,8 @@ void DoActions()
       case POGUE_OVERLAY_MENU_OPENED: input::LetGo(); break;
       case POGUE_OVERLAY_MENU_CLOSED: input::TakeUp(); break;
       case POGUE_OVERLAY_SET_PAUSED:
-        r.paused = action.a;
-        console::SetPaused(r.paused);
+        r.menu_pauses = action.a;
+        Pause();
         break;
       case POGUE_OVERLAY_SAVE_STATE: Answer(pogue_overlay_state_result, SaveState(action.a)); break;
       case POGUE_OVERLAY_LOAD_STATE: Answer(pogue_overlay_state_result, LoadState(action.a)); break;
@@ -353,6 +379,7 @@ void Loop()
       pogue_overlay_sdl3_update(r.helper);
     }
     DoActions();
+    Pause();
     input::Update();
     if (r.paused && (moved || script::Active())) console::Present();
     if (turn) console::EndTurn();
@@ -463,6 +490,7 @@ int Play(const Launch& launch)
   const std::optional<fs::path> bios_folder = PlaceBios(bioses[0]);
   if (!bios_folder) return Fail("data-folder", "can't write to " + data.string());
   if (!cards::Prepare(On("second_card"))) return Fail("card-failed", "a memory card in " + cards_folder.string() + " can't be used");
+  if (On("lan_play")) netconf::Add(r.game.discs[0].serial, cards_folder / "card1.ps2", *bios_folder, bioses[0].id);
   r.name = !launch.title.empty() ? launch.title : r.game.discs[0].name;
   r.disc = first;
 
@@ -497,6 +525,7 @@ int Play(const Launch& launch)
   start.lock_step = script::Active();
   const int volume = StoredVolume();
   for (const char* name : {"StandardVolume", "FastForwardVolume"}) start.settings[{"SPU2/Output", name}] = std::to_string(volume);
+  if (On("lan_play")) lan::Identify(id);
   const std::string& renderer = Get("renderer");
   if (renderer != "auto") start.renderers = {renderer};
   else if (card.name.empty()) start.renderers = {"opengl", "software"};

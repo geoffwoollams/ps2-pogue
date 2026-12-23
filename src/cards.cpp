@@ -31,7 +31,8 @@ struct Card
 std::vector<Card> s_cards;
 fs::path s_folder;
 
-// Three bytes for each 128: the parity of its columns, and of its lines both ways
+} // namespace
+
 void Check(const uint8_t* data, uint8_t* code)
 {
   uint8_t columns = 0x77, line_0 = 0x7F, line_1 = 0x7F;
@@ -51,6 +52,8 @@ void Check(const uint8_t* data, uint8_t* code)
   }
   code[0] = columns, code[1] = line_0 & 0x7F, code[2] = line_1;
 }
+
+namespace {
 
 // A formatted, empty card
 std::vector<uint8_t> NewCard()

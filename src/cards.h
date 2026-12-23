@@ -6,6 +6,8 @@
 
 namespace pogue::cards {
 
+// How a card finds mistakes: three bytes for each 128, the parity of their columns, and of their lines both ways
+void Check(const uint8_t* data, uint8_t* code);
 // The folder they are in, for this program alone: false if another one has it
 bool Lock(const fs::path& folder);
 // Before the console starts: card1.ps2, and card2.ps2 if `second`. False if one can't be made

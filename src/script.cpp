@@ -15,7 +15,8 @@ namespace pogue::script {
 namespace {
 
 std::multimap<long, std::vector<std::string>> s_commands; // by turn
-bool s_active;
+bool s_active, s_follow;
+std::ifstream s_file;
 long s_turn;
 SDL_Joystick* s_pads[4];
 int s_count = 1;
@@ -72,6 +73,58 @@ void Set(std::string name, float value)
   else Log("error script: no button %s", name.c_str());
 }
 
+// One line of the script, for the turn it names
+void Plan(const std::string& line)
+{
+  static long turn = 0; // the line before's
+  std::istringstream text(line);
+  std::vector<std::string> words;
+  for (std::string word; text >> word;) words.push_back(word);
+  if (words.empty() || words[0][0] == '#') return;
+  turn = std::max(turn, s_turn);
+  // A number is a turn, +NUMBER that long after the line before; without either it is at the same time
+  if (words[0][0] == '+' || (words[0][0] >= '0' && words[0][0] <= '9'))
+  {
+    const long number = std::atol(words[0].c_str() + (words[0][0] == '+'));
+    turn = words[0][0] == '+' ? turn + number : number;
+    words.erase(words.begin());
+  }
+  if (words.empty()) return;
+  if (words[0] == "pads" && words.size() > 1) s_count = std::clamp(std::atoi(words[1].c_str()), 0, 4);
+  else if (words[0] == "follow") s_follow = true;
+  else if ((words[0] == "press" || words[0] == "key") && words.size() > 1)
+  {
+    const long time = words.size() > 2 ? std::atol(words[2].c_str()) : 6;
+    const bool key = words[0] == "key";
+    s_commands.emplace(turn, std::vector<std::string>{key ? "keydown" : "hold", words[1]});
+    s_commands.emplace(turn + time, std::vector<std::string>{key ? "keyup" : "release", words[1]});
+  }
+  // repeat BUTTON EVERY TIMES
+  else if (words[0] == "repeat" && words.size() > 3)
+    for (int i = 0; i < std::atoi(words[3].c_str()); ++i)
+    {
+      s_commands.emplace(turn + i * std::atol(words[2].c_str()), std::vector<std::string>{"hold", words[1]});
+      s_commands.emplace(turn + i * std::atol(words[2].c_str()) + 6, std::vector<std::string>{"release", words[1]});
+    }
+  else s_commands.emplace(turn, words);
+}
+
+// The lines there are, up to the last whole one
+void ReadLines()
+{
+  s_file.clear();
+  for (std::string line; std::getline(s_file, line);)
+  {
+    if (s_file.eof() && s_follow) // not whole yet
+    {
+      s_file.clear();
+      s_file.seekg(-std::streamoff(line.size()), std::ios::cur);
+      return;
+    }
+    Plan(line);
+  }
+}
+
 } // namespace
 
 bool Active() { return s_active; }
@@ -80,41 +133,10 @@ bool Read()
 {
   const char* path = std::getenv("PS2_POGUE_SCRIPT");
   if (!path || !*path) return true;
-  std::ifstream file(path);
-  if (!file) return false;
+  s_file.open(path);
+  if (!s_file) return false;
   s_active = true;
-  long turn = 0;
-  for (std::string line; std::getline(file, line);)
-  {
-    std::istringstream text(line);
-    std::vector<std::string> words;
-    for (std::string word; text >> word;) words.push_back(word);
-    if (words.empty() || words[0][0] == '#') continue;
-    // A number is a turn, +NUMBER that long after the line before; without either it is at the same time
-    if (words[0][0] == '+' || (words[0][0] >= '0' && words[0][0] <= '9'))
-    {
-      const long number = std::atol(words[0].c_str() + (words[0][0] == '+'));
-      turn = words[0][0] == '+' ? turn + number : number;
-      words.erase(words.begin());
-    }
-    if (words.empty()) continue;
-    if (words[0] == "pads" && words.size() > 1) s_count = std::clamp(std::atoi(words[1].c_str()), 0, 4);
-    else if ((words[0] == "press" || words[0] == "key") && words.size() > 1)
-    {
-      const long time = words.size() > 2 ? std::atol(words[2].c_str()) : 6;
-      const bool key = words[0] == "key";
-      s_commands.emplace(turn, std::vector<std::string>{key ? "keydown" : "hold", words[1]});
-      s_commands.emplace(turn + time, std::vector<std::string>{key ? "keyup" : "release", words[1]});
-    }
-    // repeat BUTTON EVERY TIMES
-    else if (words[0] == "repeat" && words.size() > 3)
-      for (int i = 0; i < std::atoi(words[3].c_str()); ++i)
-      {
-        s_commands.emplace(turn + i * std::atol(words[2].c_str()), std::vector<std::string>{"hold", words[1]});
-        s_commands.emplace(turn + i * std::atol(words[2].c_str()) + 6, std::vector<std::string>{"release", words[1]});
-      }
-    else s_commands.emplace(turn, words);
-  }
+  ReadLines();
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
   return true;
 }
@@ -131,6 +153,7 @@ void Start()
 void Run(void (*other)(const std::vector<std::string>& words))
 {
   if (!s_active) return;
+  if (s_follow) ReadLines();
   for (auto it = s_commands.begin(); it != s_commands.end() && it->first <= s_turn; it = s_commands.erase(it))
   {
     const std::vector<std::string>& words = it->second;

@@ -286,7 +286,16 @@ play patched-5 "$game" 0 --set no_interlacing=off <<< "fast on
 red "$work/patched-5/1.png" "the picture of patched-5"
 not_in_log patched-5 "Enabled patch"
 touch "$work/3.done"; } > "$work/3.log" 2>&1 &
+
+{
+lan=$(SLOWER=$slower python3 tests/lan.py "$program" "$work/discs/network/Network (Europe).iso" "$BIOS" "$work/lan" 2>&1)
+if grep -q "^lan.py: " <<< "$lan"; then echo "$lan, so playing together was not tested"
+else grep "^FAILED" <<< "$lan"; grep -q "^network play: .* 0 failed" <<< "$lan" && ok || bad "$lan"; fi
+netconf=$(SLOWER=$slower python3 -I tests/netconf.py "$program" "$work/discs/named/whatever.iso" "$game" "$BIOS" "$work/netconf" 2>&1)
+grep "^FAILED" <<< "$netconf"; grep -q "^network configuration: .* 0 failed" <<< "$netconf" && ok || bad "$netconf"
+touch "$work/4.done"; } > "$work/4.log" 2>&1 &
 wait
+not_in_log starts "lan:" # a game that doesn't use the network opens nothing
 names=$(SLOWER=$slower "$PWD/tests/names.sh" "$program" "$game" "$BIOS" 2>&1)
 if grep -q "^names.sh: .* is missing" <<< "$names"; then echo "$names, so the names a desktop shows were not looked at"
 else grep -q "^names: all right" <<< "$names" && ok || bad "$names"; fi
@@ -297,7 +306,7 @@ else echo "no BIOS given: nothing was started"; fi
 "$program" controllers > "$work/controllers.json" && [ "$(json "$work/controllers.json" 'type(d).__name__')" = list ] && ok || bad controllers
 after=$(cd "$work/discs" && find . | sort | xargs -d '\n' stat -c '%n %s %Y' | sha256sum)
 [ "$before" = "$after" ] && ok || bad "something was written beside the discs"
-for n in 1 2 3; do
+for n in 1 2 3 4; do
     [ -f "$work/$n.log" ] || continue
     cat "$work/$n.log"
     [ -e "$work/$n.done" ] || bad "part $n of the tests stopped in the middle"

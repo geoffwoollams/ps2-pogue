@@ -5,7 +5,6 @@
 
 #include "Achievements.h"
 #include "CDVD/CDVDcommon.h"
-#include "DEV9/pcap_io.h"
 #ifdef POGUE_ARMSX2
 #include "Autosave.h"
 #include "DEV9/ACSanwaPrinter.h"
@@ -30,6 +29,7 @@
 #include "USB/usb-mic/audiodev-cubeb.h"
 #include "VMManager.h"
 
+#include "common/Console.h"
 #include "common/DynamicLibrary.h"
 #include "common/Error.h"
 #include "common/HostSys.h"
@@ -331,16 +331,6 @@ std::string GetCustomTitleForPath(const std::string&) { return {}; }
 
 // Disc drives. Never chosen: games come from image files
 const CDVD_API CDVDapi_Disc = CDVDapi_NoDisc;
-
-PCAPAdapter::PCAPAdapter() = default;
-PCAPAdapter::~PCAPAdapter() = default;
-bool PCAPAdapter::blocks() { return false; }
-bool PCAPAdapter::isInitialised() { return false; }
-bool PCAPAdapter::recv(NetPacket*) { return false; }
-bool PCAPAdapter::send(NetPacket*) { return false; }
-void PCAPAdapter::reloadSettings() {}
-std::vector<AdapterEntry> PCAPAdapter::GetAdapters() { return {}; }
-AdapterOptions PCAPAdapter::GetAdapterOptions() { return AdapterOptions::None; }
 
 namespace usb_mic::audiodev_cubeb {
 CubebAudioDevice::CubebAudioDevice(AudioDir direction, u32 channels, std::string name, s32) : AudioDevice(direction, channels), mDeviceName(std::move(name)) {}

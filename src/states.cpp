@@ -1,4 +1,5 @@
 #include "states.h"
+#include "lan.h"
 
 #include "PrecompiledHeader.h"
 #include "VMManager.h"
@@ -14,6 +15,7 @@ namespace {
 
 fs::path s_folder;
 fs::path File(int slot) { return s_folder / ("slot" + std::to_string(slot + 1) + ".p2s"); }
+fs::path Adapter(int slot) { return s_folder / ("slot" + std::to_string(slot + 1) + ".lan"); }
 
 bool Write(const fs::path& path)
 {
@@ -44,7 +46,13 @@ bool Save(int slot)
   good = file >= 0 && fsync(file) == 0;
   if (file >= 0) close(file);
   if (good) fs::rename(draft, File(slot), error);
-  if (good && !error) return true;
+  if (good && !error)
+  {
+    const std::vector<uint8_t> adapter = lan::Adapter();
+    if (adapter.empty()) fs::remove(Adapter(slot), error);
+    else WriteFile(Adapter(slot), adapter.data(), adapter.size());
+    return true;
+  }
   fs::remove(draft, error);
   return false;
 }
@@ -64,6 +72,7 @@ bool Load(int slot)
     if (!VMManager::LoadState(now.c_str(), &problem)) Log("error state: the game starts anew: %s", problem.GetDescription().c_str());
   }
   fs::remove(now, error);
+  if (worked) lan::SetAdapter(ReadFile(Adapter(slot), 1 << 20).value_or(std::vector<uint8_t>()));
   return worked;
 }
 

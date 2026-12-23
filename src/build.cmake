@@ -106,7 +106,7 @@ function(pogue_program)
   list(FILTER sources EXCLUDE REGEX "imgui_(freetype|draw)")
   set_target_properties(imgui PROPERTIES SOURCES "${sources}")
 
-  file(GLOB sources CONFIGURE_DEPENDS ${POGUE_SRC}/*.cpp)
+  file(GLOB sources CONFIGURE_DEPENDS ${POGUE_SRC}/*.cpp ${POGUE_SRC}/*.c)
   add_executable(ps2-pogue ${sources} ${CMAKE_SOURCE_DIR}/pcsx2/USB/usb-eyetoy/cam-noop.cpp)
   set_target_properties(ps2-pogue PROPERTIES DISABLE_PRECOMPILE_HEADERS ON)
   target_compile_definitions(ps2-pogue PRIVATE PS2_POGUE_VERSION="${PS2_POGUE_VERSION}" $<$<BOOL:${POGUE_ARMSX2}>:POGUE_ARMSX2>)
