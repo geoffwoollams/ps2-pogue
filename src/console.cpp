@@ -111,6 +111,9 @@ void PutSettings(const Start& start, const std::string& renderer)
 std::string BootOnThread(const Start& start)
 {
   if (!VMManager::Internal::CPUThreadInitialize()) return s_last_error.empty() ? "there isn't enough memory" : s_last_error;
+#ifdef POGUE_ARMSX2
+  GSSetPortraitRenderTopAlign(false); // for telephones: the picture was at the top of a window that is taller than wide
+#endif
   std::string problem = "nothing can draw it";
   for (const std::string& renderer : start.renderers)
   {
