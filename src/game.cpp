@@ -29,6 +29,9 @@
 #include <cstdlib>
 #include <ctime>
 
+// SDL's own pointer to libdecor's function: null where libdecor, which draws the window's frame on some Wayland desktops, isn't used
+extern "C" int (*WAYLAND_libdecor_dispatch)(struct libdecor*, int timeout);
+
 namespace pogue {
 
 namespace {
@@ -483,8 +486,19 @@ bool EnterParent()
   return true;
 }
 
+// SDL waits without a time limit for the window's first event. If its thread for the pointer has read that one already, libdecor handles
+// it and waits for another, which never comes. With a limit SDL looks again whether the window is ready
+void LimitLibdecor()
+{
+  static decltype(WAYLAND_libdecor_dispatch) s_dispatch;
+  if (!WAYLAND_libdecor_dispatch || s_dispatch) return;
+  s_dispatch = WAYLAND_libdecor_dispatch;
+  WAYLAND_libdecor_dispatch = [](struct libdecor* context, int timeout) { return s_dispatch(context, timeout < 0 ? 50 : timeout); };
+}
+
 bool OpenWindow(const Launch& launch)
 {
+  LimitLibdecor();
   // Two thirds of the display, where 720 lines are too few or too many
   int height = 720;
   SDL_Rect display;

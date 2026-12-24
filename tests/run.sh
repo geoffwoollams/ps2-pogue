@@ -400,6 +400,13 @@ if python3 -c 'import ctypes; ctypes.CDLL("libX11.so.6")' 2> /dev/null; then
 fi
 SCREEN_FOR="$xvfb POGUE_WINDOW_PARENT=12345" play no-parent "$game" 1 <<< "1 quit"; code no-parent no-window
 SCREEN_FOR="$xvfb POGUE_WINDOW_PARENT=" play empty-parent "$game" 0 <<< "1 quit"
+# its window opens also when another thread has read its first event before libdecor looks for it
+if ! command -v gamescope > /dev/null || ! command -v cc > /dev/null; then echo "gamescope or cc is missing, so a window with a late libdecor was not tested"
+elif cc -shared -fPIC tests/late.c -o "$work/late.so" -ldl; then
+    late=build/${WORK:-tests}/late # without the whole path, which can have spaces
+    SCREEN_FOR="tests/hidden-desktop.sh wayland env DISABLE_GAMESCOPE_WSI=1 LATE_FILE=$late.txt LD_PRELOAD=$late.so" play late "$game" 0 <<< "60 quit"
+    [ -s "$work/late.txt" ] && ok || bad "late: libdecor wasn't"
+else bad "tests/late.c can't be compiled"; fi
 if [ -n "${UINPUT:-}" ]; then
     players=$(SLOWER=$slower $xvfb python3 tests/players.py "$program" "$game" "$BIOS" "$work/players" 2>&1)
     grep "^FAILED" <<< "$players"; grep -q "^players: .* 0 failed" <<< "$players" && ok || bad "$players"
