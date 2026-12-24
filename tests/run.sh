@@ -235,6 +235,28 @@ DATA=$work/twice play twice-2 "$game" 1 <<< "1 quit"; code twice-2 already-runni
 # several games started at the same moment
 for n in 1 2 3 4; do { play "together-$n" "$game" 0 <<< "50 quit"; } & done; wait
 for n in 1 2 3 4; do log "together-$n" "^stopped"; done
+# what the game saved on a card and in the console's settings is kept, also when the graphics never finish closing
+saves="$work/discs/saves/Saves (Europe).iso"
+kept() { # NAME
+    local bytes; bytes=$(od -An -tx1 -j 96 -N 2 "$work/$1"/data/bios/*/bios.nvm | tr -d ' ')
+    [ "$bytes" = 5aa5 ] && ok || bad "$1: the console's settings are $bytes, not 5aa5"
+    [ "$(od -An -v -tx1 -w1 -j $((8000 * 528)) -N 128 "$work/$1/data/cards/SLES-99911/card1.ps2" | sort | uniq -c | xargs)" = "128 5a" ] && ok || bad "$1: the save isn't on the card"
+}
+play saves "$saves" 0 <<< "fast on
+300 quit"; kept saves; not_in_log saves "doesn't stop"
+if ! command -v cc > /dev/null; then echo "cc is missing, so graphics that never close were not tested"
+elif cc -shared -fPIC tests/stuck.c -o "$work/stuck.so" -ldl; then
+    stuck=build/${WORK:-tests}/stuck # without the whole path, which can have spaces
+    SCREEN_FOR="env STUCK_FILE=$stuck.txt LD_PRELOAD=$stuck.so" play stuck "$saves" 0 <<< "fast on
+300 quit"
+    kept stuck; log stuck "doesn't stop, but"; [ ! -s "$work/stuck/out" ] && ok || bad "stuck: $(cat "$work/stuck/out")"
+    # but it is an error when something couldn't be written
+    mkdir -p "$work/stuck-2"; cp -r "$work/saves/data" "$work/stuck-2/"; rm -r "$work/stuck-2/data/core/cache"
+    for nvm in "$work/stuck-2"/data/bios/*/bios.nvm; do head -c 1024 /dev/zero > "$nvm"; chmod a-w "$nvm"; done
+    SCREEN_FOR="env STUCK_FILE=$stuck.txt LD_PRELOAD=$stuck.so" play stuck-2 "$saves" 1 <<< "fast on
+300 quit"; code stuck-2 core-failed
+    [ "$(cat "$work/stuck.txt" 2> /dev/null | wc -l)" = 2 ] && ok || bad "stuck: the graphics did close"
+else bad "tests/stuck.c can't be compiled"; fi
 # files of the player's that are broken
 mkdir -p "$work/broken/data/cards/SLES-99901" "$work/broken/data/states/SLES-99901"
 echo x > "$work/broken/data/cards/SLES-99901/card1.ps2"; echo x > "$work/broken/data/states/SLES-99901/slot1.p2s"

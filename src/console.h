@@ -27,8 +27,8 @@ struct Start
 void SetWindow(SDL_Window* window);
 // Starts the thread and the game. Returns what went wrong, or nothing
 std::string Boot(const Start& start);
-// Ends both. False if it took too long
-bool Stop();
+// Ends both. The program itself ends with this status should that get stuck, or with 1 if what the player keeps isn't written by then
+void Stop(int status = 0);
 bool Running();
 
 // Does something on the console's thread, between two frames, and waits for it. False if the console has ended

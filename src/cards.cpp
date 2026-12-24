@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 namespace pogue::cards {
@@ -187,6 +188,8 @@ void Update()
 
 bool Finish()
 {
+  static std::mutex s_finishing;
+  std::lock_guard lock(s_finishing);
   std::fflush(nullptr);
   if (s_sync.joinable()) s_sync.join();
   bool good = true;

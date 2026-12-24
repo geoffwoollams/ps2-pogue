@@ -674,7 +674,7 @@ int Play(const Launch& launch)
   const bool by_itself = r.running && !s_told_to_end;
   if (by_itself) Fail("core-failed", "the game stopped by itself: log.txt says why");
   picture::SetMenu(nullptr);
-  console::Stop();
+  console::Stop(by_itself);
   if (!cards::Finish()) return Fail("card-not-saved", "a memory card can't be written to " + cards_folder.string()), End(1);
   Log("stopped");
   return End(by_itself);

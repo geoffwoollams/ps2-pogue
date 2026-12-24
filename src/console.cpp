@@ -6,6 +6,7 @@
 #include "script.h"
 
 #include "PrecompiledHeader.h"
+#include "CDVD/CDVD.h"
 #include "CDVD/CDVDcommon.h"
 #include "Config.h"
 #include "GS/GS.h"
@@ -15,6 +16,7 @@
 #include "MTGS.h"
 #include "PerformanceMetrics.h"
 #include "R5900.h"
+#include "SIO/Memcard/MemoryCardFile.h"
 #include "SPU2/spu2.h"
 #include "VMManager.h"
 
@@ -24,6 +26,10 @@
 #include "common/MemorySettingsInterface.h"
 #include "common/ProgressCallback.h"
 #include "common/WindowInfo.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -53,6 +59,7 @@ WindowInfo s_window;
 
 std::atomic<float> s_display_rate{60};
 std::atomic<bool> s_presenting;
+std::atomic<bool> s_kept; // the memory cards and the console's settings are on the disk, and the game has ended
 std::string s_last_error; // the console's thread
 bool s_cold; // and this: no game has begun yet, nor a state been loaded
 
@@ -136,6 +143,19 @@ std::string BootOnThread(const Start& start)
   return problem;
 }
 
+// PCSX2 writes the console's settings only when the graphics have closed, which can take long or never end
+bool Keep(const fs::path& settings)
+{
+  FileMcd_EmuClose();
+  cdvdSaveNVRAM();
+  const int file = open(settings.c_str(), O_RDWR | O_CLOEXEC);
+  struct stat info{};
+  bool good = file >= 0 && fstat(file, &info) == 0 && info.st_size >= 1024 && fsync(file) == 0;
+  if (file >= 0) close(file);
+  if (!good) Log("error the console's settings can't be written to %s", settings.c_str());
+  return cards::Finish() && good;
+}
+
 void Main(Start start)
 {
   s_id = std::this_thread::get_id();
@@ -172,7 +192,11 @@ void Main(Start start)
     s_queue.clear();
     s_to_window.notify_all();
   }
-  if (problem.empty()) VMManager::Shutdown(false);
+  if (problem.empty())
+  {
+    s_kept = Keep(start.bios_folder / "bios.nvm");
+    VMManager::Shutdown(false);
+  }
   VMManager::Internal::CPUThreadShutdown();
 }
 
@@ -253,9 +277,9 @@ std::string Boot(const Start& start)
   return s_problem;
 }
 
-bool Stop()
+void Stop(int status)
 {
-  if (!s_thread.joinable()) return true;
+  if (!s_thread.joinable()) return;
   {
     std::lock_guard lock(s_lock);
     s_stop = true;
@@ -263,7 +287,6 @@ bool Stop()
   }
   Later([] { VMManager::SetState(VMState::Stopping); });
   // Pogue waits eight seconds
-  std::atomic<bool> done = false;
 #ifdef POGUE_ARMSX2
   // More for tests/aarch64.sh, where the processor is a hundred times too slow
   const char* const longer = std::getenv("PS2_POGUE_STOP_SECONDS");
@@ -271,17 +294,18 @@ bool Stop()
 #else
   constexpr int seconds = 6;
 #endif
-  std::thread watch([&] {
-    for (int i = 0; i < seconds * 100 && !done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    if (done) return;
-    Log("error the console doesn't stop");
+  // Until the program has ended, with its window
+  std::thread([=] {
+    std::this_thread::sleep_for(std::chrono::seconds(seconds));
+    const bool kept = s_kept;
+    Log("error the console doesn't stop%s", kept ? ", but the memory cards and its settings are written" : "");
+    if (kept) _exit(status);
     cards::Finish();
+    if (!status) Fail("core-failed", "the game doesn't stop: log.txt says why");
+    std::fflush(stdout);
     _exit(1);
-  });
+  }).detach();
   s_thread.join();
-  done = true;
-  watch.join();
-  return true;
 }
 
 bool Running()

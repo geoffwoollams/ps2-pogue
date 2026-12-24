@@ -59,13 +59,33 @@ def bridge():
     return code
 
 
-def program(network=False):
+def saving():
+    """Writes to the console itself, as its own programs would through the other processor: a word of its settings (0x60: 5A A5), and
+    128 bytes of 0x5A to page 8000 of the first memory card, which a new card has free"""
+    zero, disc, card, a, b = 0, 12, 13, 14, 15
+    lui, ori, addiu, sb, sw, bne = 15, 13, 9, 40, 43, 5
+    def i(op, rs, rt, value): return op << 26 | rs << 21 | rt << 16 | value & 0xFFFF
+    code = [i(lui, 0, disc, 0xBF40), i(lui, 0, card, 0xBF81)]
+    for byte in (0, 0x30, 0xA5, 0x5A): code += [i(addiu, zero, a, byte), i(sb, disc, a, 0x2017)]
+    code += [i(addiu, zero, a, 0x0B), i(sb, disc, a, 0x2016)]
+    def send(*parts):
+        out = [i(ori, zero, a, sum(count for _, count in parts) << 8 | 2), i(sw, card, a, -0x7E00)]
+        for byte, count in parts:
+            out += [i(addiu, zero, a, byte), i(addiu, zero, b, count)]
+            out += [i(sb, card, a, -0x7DA0), i(addiu, b, b, -1), i(bne, b, zero, -3), 0]
+        return out
+    page = (8000).to_bytes(4, "little")
+    code += send((0x81, 1), (0x22, 1), *((byte, 1) for byte in page), (page[0] ^ page[1], 1), (0, 2))
+    return code + send((0x81, 1), (0x42, 1), (128, 1), (0x5A, 128), (0, 3)) + send((0x81, 2), (0, 2))
+
+
+def program(network=False, saves=False):
     """An ELF for the console's main processor: shows a 640x224 picture for NTSC, and fills it with one more colour each
     time round. It uses nothing but the kernel's call for the video mode."""
     def i(op, rs, rt, value): return op << 26 | rs << 21 | rt << 16 | value & 0xFFFF
     zero, v1, a0, a1, a2, t0, t1, t2, t3, s0, s1, sp = 0, 3, 4, 5, 6, 8, 9, 10, 11, 16, 17, 29
     lui, ori, addiu, lw, sw, bne, lq, sq, ld, sd = 15, 13, 9, 35, 43, 5, 30, 31, 55, 63
-    base, data = 0x00100000, 0x00100800 if network else 0x00100400
+    base, data = 0x00100000, 0x00100800 if network or saves else 0x00100400
     screen = 0x1200
     values = [
         (0x0000, 0xFF66),                                                             # PMODE: the second picture
@@ -89,6 +109,7 @@ def program(network=False):
     for n, (register, _) in enumerate(values): code += [i(ld, t0, t1, n * 16), i(sd, s0, t1, register)]
     code += [i(lui, 0, s1, 0x1000), i(ori, s1, s1, 0x6000)]                                               # the GIF's FIFO
     loop = len(code)
+    if saves: code += saving()                              # each time round, as a card is out for a moment when a game starts
     for n in range(len(packet) // 16): code += [i(lq, t0, t1, first - data + n * 16), i(sq, s1, t1, 0)]
     code += [
         i(lw, t0, t1, colour - data), i(addiu, t1, t1, 0x0100), i(sw, t0, t1, colour - data),
@@ -191,9 +212,9 @@ def cue(name, track="MODE2/2352"):
     write(name + ".cue", f'FILE "{os.path.basename(name)}.bin" BINARY\n  TRACK 01 {track}\n    INDEX 01 00:00:00\n'.encode())
 
 
-def disc(serial, network=False):
+def disc(serial, network=False, saves=False):
     line = b"BOOT2 = cdrom0:\\" + serial + b";1\r\nVER = 1.00\r\nVMODE = NTSC\r\n"
-    return sectors([(b"SYSTEM.CNF", line), (serial, program(network))])
+    return sectors([(b"SYSTEM.CNF", line), (serial, program(network, saves))])
 
 
 one = b"".join(disc(b"SLES_999.01"))
@@ -207,6 +228,7 @@ write("program/Test Program.elf", program())
 write("set/Two Discs (Europe) (Disc 1).iso", b"".join(disc(b"SLES_999.02")))
 write("set/Two Discs (Europe) (Disc 2).iso", b"".join(disc(b"SLES_999.03")))
 write("network/Network (Europe).iso", b"".join(disc(b"SLES_999.10", True)))
+write("saves/Saves (Europe).iso", b"".join(disc(b"SLES_999.11", saves=True)))
 write("named/whatever.iso", b"".join(disc(b"SCUS_973.28")))
 
 ps1 = sectors([(b"SYSTEM.CNF", b"BOOT = cdrom:\\SLES_999.01;1\r\n"), (b"SLES_999.01", b"PS-X EXE")])
