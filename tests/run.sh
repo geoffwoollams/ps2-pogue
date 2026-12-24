@@ -296,6 +296,12 @@ if grep -q "^lan.py: " <<< "$lan"; then echo "$lan, so playing together was not 
 else grep "^FAILED" <<< "$lan"; grep -q "^network play: .* 0 failed" <<< "$lan" && ok || bad "$lan"; fi
 netconf=$(SLOWER=$slower python3 -I tests/netconf.py "$program" "$work/discs/named/whatever.iso" "$game" "$BIOS" "$work/netconf" 2>&1)
 grep "^FAILED" <<< "$netconf"; grep -q "^network configuration: .* 0 failed" <<< "$netconf" && ok || bad "$netconf"
+# two computers with several copies on each: in one network, and over a VPN that has no broadcasts and room for many others
+for network in "cable 2 2" "vpn 2 2" "vpn 1 3"; do
+    two=$(SLOWER=$slower python3 tests/computers.py "$program" "$work/discs/network/Network (Europe).iso" "$BIOS" "$work/${network// /-}" $network 2>&1)
+    if grep -q "^computers.py: " <<< "$two"; then echo "$two, so two computers ($network) were not tested"
+    else grep "^FAILED" <<< "$two"; grep -q "^two computers: .* 0 failed" <<< "$two" && ok || bad "$two"; fi
+done
 touch "$work/4.done"; } > "$work/4.log" 2>&1 &
 
 {

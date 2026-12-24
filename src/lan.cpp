@@ -48,6 +48,8 @@ constexpr size_t STATIONS = 32;
 constexpr uint64_t GREET_EVERY = 2000, GONE_AFTER = 15'000, MOVED_AFTER = 5000; // milliseconds
 constexpr uint64_t OFFER_AFTER = 300; // for the others to say which addresses they have
 constexpr uint64_t TALKING = 5000;
+constexpr int ASK_TIMES = 6;
+constexpr uint64_t ASK_EVERY = 5000;
 
 // The consoles' own network, 172.30.0.0/16, is the same whether a game goes by the mask or by the old classes. .0.1 only gives out addresses
 constexpr uint32_t NETWORK = 0xAC1E0000, MASK = 0xFFFF0000, SERVER = NETWORK | 1;
@@ -60,6 +62,15 @@ struct Station
   int index; // of the interface it is on
   uint32_t ip;
   uint64_t seen, reached; // heard at all, and by this way
+};
+
+// Another computer with a console on it, see Ask
+struct Computer
+{
+  in_addr at;
+  int index;
+  int times; // still to be asked
+  uint64_t due;
 };
 
 struct Reply
@@ -93,6 +104,7 @@ uint32_t s_ip; // the game's, or the one it is going to get
 uint64_t s_greeted, s_opened;
 unsigned s_guess;
 std::vector<Station> s_stations;
+std::vector<Computer> s_computers;
 std::vector<Reply> s_replies;
 std::vector<Race> s_races;
 
@@ -184,6 +196,26 @@ void Greet()
     if (s_greeted - each.seen < GONE_AFTER) SendTo(each.at, each.index, hello.data(), hello.size());
 }
 
+// Greets every port of a computer that has a console: there can be more of them on it. In a large network without broadcasts peers.c greets
+// only the first port at first, and seldom once anybody is known
+void Ask()
+{
+  const uint64_t now = Now();
+  const auto hello = Greeting(HELLO);
+  for (Computer& each : s_computers)
+  {
+    if (each.due > now) continue;
+    for (int i = 0; i < PORTS; ++i)
+    {
+      sockaddr_in to{};
+      to.sin_family = AF_INET, to.sin_port = htons(uint16_t(PORT + i)), to.sin_addr = each.at;
+      SendTo(to, each.index, hello.data(), hello.size());
+    }
+    --each.times, each.due = now + ASK_EVERY;
+  }
+  std::erase_if(s_computers, [](const Computer& each) { return !each.times; });
+}
+
 // To where others may be
 void Search()
 {
@@ -269,6 +301,11 @@ Station* Learn(const Mac& mac, const sockaddr_in& at, int index)
     station = &s_stations.back();
   }
   station->at = at, station->index = index;
+  if (!peers_here(at.sin_addr.s_addr))
+  {
+    std::erase_if(s_computers, [&](const Computer& each) { return each.at.s_addr == at.sin_addr.s_addr; });
+    s_computers.push_back({at.sin_addr, index, ASK_TIMES, Now()});
+  }
   Log("lan: console %s at %s:%u", Name(mac).c_str(), Name(ntohl(at.sin_addr.s_addr)).c_str(), ntohs(at.sin_port));
   return station;
 }
@@ -556,6 +593,7 @@ size_t Receive(uint8_t* frame)
       {
         if (Now() - s_greeted >= GREET_EVERY) Greet();
         Search();
+        Ask();
         next = std::min(next, s_greeted + GREET_EVERY);
         for (const Reply& each : s_replies) next = std::min(next, each.due);
       }
@@ -624,7 +662,7 @@ void Finish()
   }
   if (s_wake >= 0) close(s_wake);
   s_socket = s_wake = -1;
-  s_stations.clear(), s_replies.clear(), s_races.clear();
+  s_stations.clear(), s_computers.clear(), s_replies.clear(), s_races.clear();
 }
 
 } // namespace

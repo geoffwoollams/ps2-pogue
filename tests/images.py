@@ -40,7 +40,8 @@ def bridge():
     label("out"); i(lw, src, a, 0); i(sw, dev, a, 0x1100); i(addiu, src, src, 4); i(addiu, c, c, -1); go(bne, c, zero, "out")
     i(ori, zero, a, 0x8000); i(sh, bd, a, 0x3000); i(sb, dev, a, 0x1010); i(sw, dev, a, 0x2008); i(addiu, txi, txi, 1)
 
-    label("wait")
+    label("wait"); i(addiu, zero, c, 0x4000)                                                       # each look is a line in the log
+    label("pause"); i(addiu, c, c, -1); go(bne, c, zero, "pause")
     i(lbu, dev, a, 0x103C); go(beq, a, zero, "wait")
     i(andi, rxi, b, 63); shift(b, b, 3); add(bd, dev, b); i(lhu, bd, n, 0x3204)
     i(addiu, n, c, 3); shift(c, c, -2); add(dst, buf, zero)
