@@ -18,6 +18,7 @@
 #include "common/CrashHandler.h"
 
 #include <pogue_overlay_sdl3.h>
+#include <SDL3/SDL_system.h>
 
 #include <dlfcn.h>
 #include <unistd.h>
@@ -426,6 +427,25 @@ int OnWindowError(void*, WindowError* error)
   return 0;
 }
 
+// Xlib's XDestroyWindowEvent
+struct WindowGone
+{
+  int type;
+  unsigned long serial;
+  int sent;
+  void* display;
+  unsigned long told, window;
+};
+
+// Drawing into a window that is gone needn't be an error
+bool OnWindowEvent(void*, XEvent* event)
+{
+  constexpr int DESTROY_NOTIFY = 17;
+  const auto* gone = reinterpret_cast<const WindowGone*>(event);
+  if (gone->type == DESTROY_NOTIFY && gone->window == s_inside_as) s_told_to_end = 1;
+  return true;
+}
+
 // Puts our window into it before it is ever seen. That program decides from then on where it is and how large
 bool EnterParent()
 {
@@ -455,6 +475,7 @@ bool EnterParent()
   sync(display, 0);
   if (s_no_parent) return SDL_SetError("there is no window %lu to be in", parent);
   s_inside_as = window;
+  SDL_SetX11EventHook(OnWindowEvent, nullptr);
   SDL_ShowWindow(r.window);
   SDL_SyncWindow(r.window);
   SDL_GetWindowSizeInPixels(r.window, &x, &y);

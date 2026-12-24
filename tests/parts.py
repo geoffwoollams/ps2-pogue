@@ -173,7 +173,6 @@ check(focus() == whole.value, "a game has taken the keyboard's focus")
 # one is told to end, and the other gets the room
 last = parts[-1]
 for part in parts:
-    started = time.monotonic()
     part.process.send_signal(signal.SIGTERM)
     check(serve(20, lambda: part.process.poll() is not None) and part.process.returncode == 0, f"SIGTERM: status {part.process.poll()}")
     check("\nstopped" in part.log(), "a game that was told to end hasn't stopped properly")
@@ -184,12 +183,17 @@ for part in parts:
         check(serve(20, last.fills), "the last one doesn't fill the whole window")
 # the other program is gone, and its windows with it
 for renderer in renderers:
-    part = Part(f"gone-{renderer}", 0, 0, half, HEIGHT, "--set", f"renderer={renderer}")
-    parts.append(part)
-    x11.XSync(display, 0)
-    check(serve(180, part.fills), f"{renderer}: doesn't fill its half again")
-    x11.XDestroyWindow(display, part.window)
-    x11.XSync(display, 0)
-    check(serve(20, lambda: part.process.poll() is not None) and part.process.returncode == 0, f"{renderer}: status {part.process.poll()} without its parent")
-    check("\nstopped" in part.log(), f"{renderer}: hasn't stopped properly without its parent")
+    for i in range(int(os.environ.get("GONE", "3"))):
+        part = Part(f"gone-{renderer}-{i + 1}", 0, 0, half, HEIGHT, "--set", f"renderer={renderer}")
+        parts.append(part)
+        x11.XSync(display, 0)
+        check(serve(180, part.fills), f"{renderer}: doesn't fill its half again")
+        x11.XDestroyWindow(display, part.window)
+        x11.XSync(display, 0)
+        started = time.monotonic()
+        ended = serve(20, lambda: part.process.poll() is not None)
+        print(f"{renderer}: without its parent it ran for {time.monotonic() - started:.1f} s", flush=True)
+        check(ended and part.process.returncode == 0, f"{renderer}: status {part.process.poll()} without its parent")
+        check("\nstopped" in part.log(), f"{renderer}: hasn't stopped properly without its parent")
+        if not ended: part.process.kill()
 print(f"parts: {passed} passed, {failed} failed")
