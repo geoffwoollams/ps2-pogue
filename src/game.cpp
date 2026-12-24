@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <ctime>
@@ -403,6 +404,28 @@ void Loop()
   }
 }
 
+// Xlib's XErrorEvent
+struct WindowError
+{
+  int type;
+  void* display;
+  unsigned long id, serial; // of the window or whatever it is about; of the request
+  unsigned char code, request, minor;
+};
+std::atomic<unsigned long> s_inside_as; // our window, once it is in the other program's
+std::atomic<bool> s_no_parent;
+
+// Xlib ends the program at any error, if it isn't told otherwise. Once our window is in the other one, that it is gone means that the
+// other program is: the game then ends as at SIGTERM, its cards written
+int OnWindowError(void*, WindowError* error)
+{
+  constexpr int BAD_WINDOW = 3, BAD_DRAWABLE = 9;
+  const unsigned long ours = s_inside_as;
+  if (!ours) s_no_parent = true;
+  else if (error->id == ours && (error->code == BAD_WINDOW || error->code == BAD_DRAWABLE)) s_told_to_end = 1;
+  return 0;
+}
+
 // Puts our window into it before it is ever seen. That program decides from then on where it is and how large
 bool EnterParent()
 {
@@ -416,25 +439,22 @@ bool EnterParent()
   if (!display) return SDL_SetError("POGUE_WINDOW_PARENT is for X11 only");
   void* library = dlopen("libX11.so.6", RTLD_NOW); // SDL has it open too
   const auto find = [&](const char* name) { return library ? dlsym(library, name) : nullptr; };
-  using Handler = int (*)(void*, void*);
+  using Handler = int (*)(void*, WindowError*);
   const auto handle = reinterpret_cast<Handler (*)(Handler)>(find("XSetErrorHandler"));
   const auto measure = reinterpret_cast<int (*)(void*, Id, Id*, int*, int*, unsigned*, unsigned*, unsigned*, unsigned*)>(find("XGetGeometry"));
   const auto move = reinterpret_cast<int (*)(void*, Id, Id, int, int)>(find("XReparentWindow"));
   const auto sync = reinterpret_cast<int (*)(void*, int)>(find("XSync"));
   if (!handle || !measure || !move || !sync) return SDL_SetError("libX11.so.6 can't be used");
-  // Xlib ends the program at an error, if it isn't told otherwise
-  static bool failed;
-  failed = false;
   sync(display, 0);
-  const Handler before = handle([](void*, void*) { failed = true; return 0; });
+  handle(OnWindowError);
   Id root;
   int x, y;
   unsigned width, height, border, depth;
   if (measure(display, parent, &root, &x, &y, &width, &height, &border, &depth)) move(display, window, parent, 0, 0);
-  else failed = true;
+  else s_no_parent = true;
   sync(display, 0);
-  handle(before);
-  if (failed) return SDL_SetError("there is no window %lu to be in", parent);
+  if (s_no_parent) return SDL_SetError("there is no window %lu to be in", parent);
+  s_inside_as = window;
   SDL_ShowWindow(r.window);
   SDL_SyncWindow(r.window);
   SDL_GetWindowSizeInPixels(r.window, &x, &y);

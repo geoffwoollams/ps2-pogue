@@ -182,4 +182,14 @@ for part in parts:
     if part is not last:
         last.resize(0, 0, WIDTH, HEIGHT)
         check(serve(20, last.fills), "the last one doesn't fill the whole window")
+# the other program is gone, and its windows with it
+for renderer in renderers:
+    part = Part(f"gone-{renderer}", 0, 0, half, HEIGHT, "--set", f"renderer={renderer}")
+    parts.append(part)
+    x11.XSync(display, 0)
+    check(serve(180, part.fills), f"{renderer}: doesn't fill its half again")
+    x11.XDestroyWindow(display, part.window)
+    x11.XSync(display, 0)
+    check(serve(20, lambda: part.process.poll() is not None) and part.process.returncode == 0, f"{renderer}: status {part.process.poll()} without its parent")
+    check("\nstopped" in part.log(), f"{renderer}: hasn't stopped properly without its parent")
 print(f"parts: {passed} passed, {failed} failed")

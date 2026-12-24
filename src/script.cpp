@@ -21,6 +21,7 @@ std::ifstream s_file;
 long s_turn;
 SDL_Joystick* s_pads[4];
 int s_count = 1;
+std::string s_sockets[4]; // if there are any, the controllers are all of one model
 
 const std::map<std::string, int> BUTTONS = {
   {"cross", SDL_GAMEPAD_BUTTON_SOUTH}, {"circle", SDL_GAMEPAD_BUTTON_EAST}, {"square", SDL_GAMEPAD_BUTTON_WEST},
@@ -41,13 +42,28 @@ SDL_Joystick* AddPad(int number)
   pad.vendor_id = 0xFFFF, pad.product_id = 0xFFFF;
   pad.naxes = SDL_GAMEPAD_AXIS_COUNT;
   pad.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
-  pad.name = names[number].c_str();
+  pad.name = s_sockets[number].empty() ? names[number].c_str() : "Script";
   pad.userdata = const_cast<std::string*>(&names[number]);
   pad.Rumble = [](void* name, Uint16 strong, Uint16 weak) {
     Log("script: rumble %u %u at turn %ld, %s", strong, weak, s_turn, static_cast<std::string*>(name)->c_str());
     return true;
   };
   return SDL_OpenJoystick(SDL_AttachVirtualJoystick(&pad));
+}
+
+void Plug(int number)
+{
+  s_pads[number] = AddPad(number);
+  for (const int trigger : {SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER})
+    SDL_SetJoystickVirtualAxis(s_pads[number], trigger, -32767);
+}
+
+void Unplug(int number)
+{
+  const SDL_JoystickID joystick = SDL_GetJoystickID(s_pads[number]);
+  SDL_CloseJoystick(s_pads[number]);
+  s_pads[number] = nullptr;
+  SDL_DetachVirtualJoystick(joystick);
 }
 
 void Key(const std::string& name, bool down)
@@ -93,6 +109,8 @@ void Plan(const std::string& line)
   }
   if (words.empty()) return;
   if (words[0] == "pads" && words.size() > 1) s_count = std::clamp(std::atoi(words[1].c_str()), 0, 4);
+  else if (words[0] == "sockets")
+    for (s_count = 0; s_count < 4 && s_count + 1 < int(words.size()); ++s_count) s_sockets[s_count] = words[size_t(s_count) + 1];
   else if (words[0] == "follow") s_follow = true;
   else if ((words[0] == "press" || words[0] == "key") && words.size() > 1)
   {
@@ -110,6 +128,9 @@ void Plan(const std::string& line)
     }
   else s_commands.emplace(turn, words);
 }
+
+// Which controller a command is for: the first, if it doesn't say
+int PadOf(const std::vector<std::string>& words) { return words.size() > 1 ? std::clamp(std::atoi(words[1].c_str()) - 1, 0, 3) : 0; }
 
 // The lines there are, up to the last whole one
 void ReadLines()
@@ -146,10 +167,15 @@ bool Read()
 void Start()
 {
   if (!s_active) return;
-  for (int i = 0; i < s_count; ++i) s_pads[i] = AddPad(i);
-  for (int i = 0; i < s_count; ++i)
-    for (const char* trigger : {"l2", "r2"}) Set(std::to_string(i + 1) + ":" + trigger, 0);
+  for (int i = 0; i < s_count; ++i) Plug(i);
   SDL_UpdateJoysticks();
+}
+
+std::string SocketOf(SDL_JoystickID joystick)
+{
+  for (int i = 0; s_active && i < 4; ++i)
+    if (s_pads[i] && SDL_GetJoystickID(s_pads[i]) == joystick) return s_sockets[i];
+  return {};
 }
 
 void Run(void (*other)(const std::vector<std::string>& words))
@@ -163,7 +189,8 @@ void Run(void (*other)(const std::vector<std::string>& words))
     else if (words[0] == "release" && words.size() > 1) Set(words[1], 0);
     else if (words[0] == "keydown" && words.size() > 1) Key(words[1], true);
     else if (words[0] == "keyup" && words.size() > 1) Key(words[1], false);
-    else if (words[0] == "unplug") SDL_DetachVirtualJoystick(SDL_GetJoystickID(s_pads[0]));
+    else if (words[0] == "unplug") Unplug(PadOf(words));
+    else if (words[0] == "plug" && words.size() > 2) s_sockets[PadOf(words)] = words[2], Plug(PadOf(words));
     else other(words);
   }
   ++s_turn;

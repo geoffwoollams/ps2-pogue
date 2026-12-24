@@ -1,4 +1,5 @@
 #include "input.h"
+#include "script.h"
 #include "settings.h"
 
 // PCSX2's controllers
@@ -119,6 +120,8 @@ std::string FirstLine(const fs::path& path)
 Mark MarkOf(SDL_JoystickID joystick)
 {
   Mark mark;
+  mark.at = script::SocketOf(joystick);
+  if (!mark.at.empty()) return mark;
   const char* path = SDL_GetJoystickPathForID(joystick);
   if (!path) return mark;
   mark.at = path;
@@ -154,6 +157,9 @@ struct Twin
   SDL_JoystickID joystick; // 0: not plugged in now
 };
 std::map<std::string, std::vector<Twin>> s_twins; // the controllers there are or were, by model: the first is ID, the next ID#2
+std::map<std::string, std::vector<Twin>> s_unsure; // plugged in, but which of the missing ones each is can't be told yet
+
+bool Before(const Twin& a, const Twin& b) { return a.mark.All() < b.mark.All(); }
 
 std::string ModelOf(SDL_JoystickID joystick)
 {
@@ -167,34 +173,67 @@ void Number(const SDL_JoystickID* all, int count)
 {
   for (int i = 0; i < count; ++i) s_twins[ModelOf(all[i])].push_back({MarkOf(all[i]), all[i]});
   for (auto& [model, twins] : s_twins)
-    std::stable_sort(twins.begin(), twins.end(), [](const Twin& a, const Twin& b) { return a.mark.All() < b.mark.All(); });
+    std::stable_sort(twins.begin(), twins.end(), Before);
 }
 
-// The controller's model, and which of several alike it is. One that comes back is who it was; one that wasn't there takes the place
-// of one that is gone, but with --only-players only if it can be no other than that one
+// The model, and which of several alike it is. Empty while that can't be told
 std::string IdOf(SDL_JoystickID joystick)
 {
   const std::string model = ModelOf(joystick);
-  std::vector<Twin>& twins = s_twins[model];
-  auto it = std::find_if(twins.begin(), twins.end(), [&](const Twin& twin) { return twin.joystick == joystick; });
-  if (it == twins.end())
-  {
-    const Mark mark = MarkOf(joystick);
-    const auto find = [&](auto like) {
-      if (it == twins.end()) it = std::find_if(twins.begin(), twins.end(), [&](const Twin& twin) { return !twin.joystick && like(twin.mark); });
-    };
-    find([&](const Mark& gone) { return gone.at == mark.at && gone.serial == mark.serial; });
-    find([&](const Mark& gone) { return !mark.serial.empty() && gone.serial == mark.serial; });
-    const auto away = std::count_if(twins.begin(), twins.end(), [](const Twin& twin) { return !twin.joystick; });
-    find([&](const Mark& gone) { return !s_only || (away == 1 && (mark.serial.empty() || gone.serial.empty())); });
-    if (it == twins.end()) it = twins.insert(it, Twin{});
-    *it = {mark, joystick};
-  }
-  const auto place = it - twins.begin();
-  return place ? model + "#" + std::to_string(place + 1) : model;
+  const std::vector<Twin>& twins = s_twins[model];
+  for (size_t i = 0; i < twins.size(); ++i)
+    if (twins[i].joystick == joystick) return i ? model + "#" + std::to_string(i + 1) : model;
+  return {};
 }
 
-void Add(SDL_JoystickID joystick)
+// Finds the place of one that was plugged in: that of the one it was, or a new one. With --only-players it could otherwise be given to
+// another player, so where several are missing and nothing tells which it is, it waits until as many are back. They then have the order
+// they had before. Returns those that have a place now
+std::vector<SDL_JoystickID> Place(SDL_JoystickID joystick)
+{
+  const std::string model = ModelOf(joystick);
+  std::vector<Twin>&twins = s_twins[model], &unsure = s_unsure[model];
+  const auto is = [&](const Twin& twin) { return twin.joystick == joystick; };
+  if (std::any_of(twins.begin(), twins.end(), is)) return {joystick};
+  if (std::any_of(unsure.begin(), unsure.end(), is)) return {};
+  const Mark mark = MarkOf(joystick);
+  std::vector<SDL_JoystickID> placed;
+  const auto take = [&](auto like) {
+    const auto it = std::find_if(twins.begin(), twins.end(), [&](const Twin& twin) { return !twin.joystick && like(twin.mark); });
+    if (it == twins.end()) return false;
+    *it = {mark, joystick};
+    placed.push_back(joystick);
+    return true;
+  };
+  // Two with numbers of their own that differ are surely not the same
+  const auto missing = [&] {
+    std::vector<Twin*> all;
+    for (Twin& twin : twins)
+      if (!twin.joystick && (mark.serial.empty() || twin.mark.serial.empty())) all.push_back(&twin);
+    return all;
+  };
+  if (take([&](const Mark& gone) { return gone.at == mark.at && gone.serial == mark.serial; }) ||
+      take([&](const Mark& gone) { return !mark.serial.empty() && gone.serial == mark.serial; }) ||
+      (!s_only && take([](const Mark&) { return true; })))
+    ;
+  else if (s_only && !missing().empty()) unsure.push_back({mark, joystick});
+  else twins.push_back({mark, joystick}), placed.push_back(joystick);
+  if (std::vector<Twin*> gone = missing(); !unsure.empty() && unsure.size() >= gone.size())
+  {
+    std::stable_sort(gone.begin(), gone.end(), [](const Twin* a, const Twin* b) { return a->mark.All() < b->mark.All(); });
+    std::stable_sort(unsure.begin(), unsure.end(), Before);
+    for (size_t i = 0; i < unsure.size(); ++i)
+    {
+      if (i < gone.size()) *gone[i] = unsure[i];
+      else twins.push_back(unsure[i]);
+      placed.push_back(unsure[i].joystick);
+    }
+    unsure.clear();
+  }
+  return placed;
+}
+
+void Open(SDL_JoystickID joystick)
 {
   if (s_devices.count(joystick)) return;
   Device device;
@@ -210,6 +249,21 @@ void Add(SDL_JoystickID joystick)
   const char* name = SDL_GetGamepadName(device.gamepad);
   Log("controller: %s, %s, player %d", device.id.c_str(), name ? name : "", device.port + 1);
   s_devices[joystick] = device;
+}
+
+void Add(SDL_JoystickID joystick)
+{
+  const std::vector<SDL_JoystickID> placed = Place(joystick);
+  if (placed.empty()) Log("controller: %s, one of several that are missing", ModelOf(joystick).c_str());
+  for (const SDL_JoystickID each : placed)
+  {
+    Open(each);
+    if (each == joystick) continue;
+    // The menu wasn't told of it when it came, as it was nobody's then
+    SDL_Event event{};
+    event.gdevice.type = SDL_EVENT_GAMEPAD_ADDED, event.gdevice.which = each;
+    SDL_PushEvent(&event);
+  }
 }
 
 void Shake(Device& device, uint16_t strong, uint16_t weak)
@@ -285,7 +339,7 @@ void Close()
   for (auto& [id, device] : s_devices)
     if (device.gamepad) SDL_CloseGamepad(device.gamepad);
   s_devices.clear();
-  s_twins.clear();
+  s_twins.clear(), s_unsure.clear();
 }
 
 bool Ours(const SDL_Event& event)
@@ -312,6 +366,8 @@ void Event(const SDL_Event& event)
       for (auto& [model, twins] : s_twins)
         for (Twin& twin : twins)
           if (twin.joystick == event.gdevice.which) twin.joystick = 0;
+      for (auto& [model, unsure] : s_unsure)
+        std::erase_if(unsure, [&](const Twin& twin) { return twin.joystick == event.gdevice.which; });
       if (const auto it = s_devices.find(event.gdevice.which); it != s_devices.end())
       {
         SDL_CloseGamepad(it->second.gamepad);

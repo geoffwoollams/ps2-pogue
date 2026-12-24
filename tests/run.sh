@@ -347,6 +347,51 @@ play only-keys "$game" 0 --only-players --player keyboard=1 <<< "$heard$after"
 hears only-keys nothing,nothing,1:6,nothing ""
 play only-nobody "$game" 0 --set only_players=on <<< "$heard$after"
 hears only-nobody nothing,nothing,nothing,nothing ""
+# Two of one model, by the sockets they are in, whichever came first. The first press after they were gone closes the menu, which has opened then.
+# Both come back in other sockets: neither plays until both are there, then in the order they had. Later one alone, which can only be the missing one.
+# View and B at the end open the menu, also with the one that had to wait
+twins="sockets b a
+fast on
+20 hold 1:cross
+30 held
+31 release 1:cross
+40 hold 2:cross
+50 held
+51 release 2:cross
+60 unplug 1
+60 unplug 2
+70 plug 1 y
+80 hold 1:cross
+90 held
+91 release 1:cross
+100 plug 2 x
+110 press 2:cross
+120 press 1:cross
+140 hold 1:cross
+150 held
+151 release 1:cross
+160 hold 2:cross
+170 held
+171 release 2:cross
+180 unplug 2
+190 plug 2 z
+200 press 2:cross
+220 hold 2:cross
+230 held
+231 release 2:cross
+240 hold 1:select
+241 hold 1:circle
+250 release 1:circle
+251 release 1:select
+270 hold 1:cross
+280 held
+290 quit"
+play twins "$game" 0 <<< "$twins"
+id=$(sed -n 's/^controller: \(ff00[^,#]*\),.*/\1/p' "$work/twins/data/log.txt" | head -1)
+play twin-1 "$game" 0 --only-players --player "$id=1" <<< "$twins"
+hears twin-1 nothing,1:6,nothing,nothing,1:6,1:6,nothing ""
+play twin-2 "$game" 0 --only-players --player "$id#2=1" <<< "$twins"
+hears twin-2 1:6,nothing,nothing,1:6,nothing,nothing,nothing ""
 # its window inside another program's
 if python3 -c 'import ctypes; ctypes.CDLL("libX11.so.6")' 2> /dev/null; then
     parts=$(SLOWER=$slower xvfb-run -a -s "-screen 0 1280x800x24" env SDL_VIDEO_DRIVER=x11 LIBGL_ALWAYS_SOFTWARE=1 \
