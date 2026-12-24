@@ -127,16 +127,24 @@ def heard(copies):
     def order(copy, frame):
         one = copy.computer
         one.socket.sendto(MARK + bytes([1, FRAME]) + raw(copy) + one.mac + BRIDGE + struct.pack("<H", len(frame)) + frame, places[copy])
+    told = 0
+    def greet():
+        """Again and again, as consoles do: one that says nothing for a while is forgotten"""
+        nonlocal told
+        if time.time() - told < 2: return
+        told = time.time()
+        for copy in copies: copy.computer.socket.sendto(greeted(copy.computer), places[copy])
     def wait(one, wanted, seconds):
         until = time.time() + seconds * slower
         while time.time() < until:
+            greet()
             try: data = one.socket.recv(4096)
             except TimeoutError: continue
             if data[:8] == MARK + bytes([1, FRAME]) and wanted(data[8:]): return True
         return False
     places = {copy: ("127.0.0.1", int(re.search("UDP port ([0-9]+)", copy.log())[1])) for copy in copies}
     for each in computers: each.listen()
-    for copy in copies: copy.computer.socket.sendto(greeted(copy.computer), places[copy])
+    greet()
     time.sleep(1.5)
     for copy in copies: order(copy, b"")    # so that the bridges know where to send what comes
     time.sleep(0.5)
