@@ -14,6 +14,7 @@
 #include "Input/InputManager.h"
 #include "MTGS.h"
 #include "PerformanceMetrics.h"
+#include "R5900.h"
 #include "SPU2/spu2.h"
 #include "VMManager.h"
 
@@ -29,7 +30,9 @@
 #include <condition_variable>
 #include <deque>
 #include <mutex>
+#include <random>
 #include <thread>
+#include <utility>
 
 namespace pogue::console {
 
@@ -51,6 +54,7 @@ WindowInfo s_window;
 std::atomic<float> s_display_rate{60};
 std::atomic<bool> s_presenting;
 std::string s_last_error; // the console's thread
+bool s_cold; // and this: no game has begun yet, nor a state been loaded
 
 bool RunQueue()
 {
@@ -119,6 +123,7 @@ std::string BootOnThread(const Start& start)
     Error error;
     if (VMManager::Initialize(parameters, &error) == VMBootResult::StartupSuccess)
     {
+      s_cold = true;
       VMManager::SetState(VMState::Running);
       return {};
     }
@@ -468,9 +473,15 @@ void Host::OnVMStarted() {}
 void Host::OnVMDestroyed() {}
 void Host::OnVMPaused() {}
 void Host::OnVMResumed() {}
-void Host::OnGameChanged(const std::string&, const std::string&, const std::string&, const std::string&, u32, u32) {}
+void Host::OnGameChanged(const std::string&, const std::string&, const std::string&, const std::string&, u32, u32 crc)
+{
+  // At the game's first instruction. No two consoles count their cycles level, and games start their random numbers from this
+  // counter: consoles switched on together would draw the same ones, and in LAN play the same connection numbers. Not sooner,
+  // since the BIOS sets it to 0.
+  if (crc && std::exchange(console::s_cold, false)) cpuRegs.CP0.n.Count += std::random_device{}();
+}
 void Host::OnPerformanceMetricsUpdated() {}
-void Host::OnSaveStateLoading(const std::string_view) {}
+void Host::OnSaveStateLoading(const std::string_view) { console::s_cold = false; }
 void Host::OnSaveStateLoaded(const std::string_view, bool) {}
 void Host::OnSaveStateSaved(const std::string_view) {}
 void Host::RefreshGameListAsync(bool) {}
