@@ -414,7 +414,7 @@ struct WindowError
   unsigned char code, request, minor;
 };
 std::atomic<unsigned long> s_inside_as; // our window, once it is in the other program's
-std::atomic<bool> s_no_parent;
+std::atomic<bool> s_no_parent, s_gone; // s_gone: our window is, and the other program's with it
 
 // Xlib ends the program at any error, if it isn't told otherwise. Once our window is in the other one, that it is gone means that the
 // other program is: the game then ends as at SIGTERM, its cards written
@@ -423,7 +423,7 @@ int OnWindowError(void*, WindowError* error)
   constexpr int BAD_WINDOW = 3, BAD_DRAWABLE = 9;
   const unsigned long ours = s_inside_as;
   if (!ours) s_no_parent = true;
-  else if (error->id == ours && (error->code == BAD_WINDOW || error->code == BAD_DRAWABLE)) s_told_to_end = 1;
+  else if (error->id == ours && (error->code == BAD_WINDOW || error->code == BAD_DRAWABLE)) s_gone = true, s_told_to_end = 1;
   return 0;
 }
 
@@ -442,7 +442,7 @@ bool OnWindowEvent(void*, XEvent* event)
 {
   constexpr int DESTROY_NOTIFY = 17;
   const auto* gone = reinterpret_cast<const WindowGone*>(event);
-  if (gone->type == DESTROY_NOTIFY && gone->window == s_inside_as) s_told_to_end = 1;
+  if (gone->type == DESTROY_NOTIFY && gone->window == s_inside_as) s_gone = true, s_told_to_end = 1;
   return true;
 }
 
@@ -545,6 +545,8 @@ int End(int status)
   input::Close();
   if (r.helper) pogue_overlay_sdl3_detach(r.helper);
   if (r.overlay) pogue_overlay_free(r.overlay);
+  // SDL would wait until a window that is gone is hidden: for ever, or not, as it happens
+  if (s_gone) return status;
   if (r.window) SDL_DestroyWindow(r.window);
   SDL_Quit();
   return status;
