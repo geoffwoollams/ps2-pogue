@@ -60,7 +60,9 @@ show "Vulkan headers and Vulkan Memory Allocator: LICENSE.md" < $third/vulkan/LI
 comment $third/include/xxhash.h | show "xxHash: xxhash.h"
 comment $third/include/pcap/pcap.h | show "libpcap (only its headers): pcap.h"
 [ $core = armsx2 ] || show "Zydis: LICENSE" < $third/zydis/LICENSE
-for l in SDL3-3.4.14/LICENSE.txt libpng-1.6.51/LICENSE lz4-1.10.0/lib/LICENSE zstd-1.5.7/LICENSE rapidyaml-0.12.1-src/LICENSE.txt \
+grep -q "SDL3-3\.4\.14\.tar" docker/Dockerfile || { echo "licences/sdl3.txt is of another SDL" >&2; exit 1; }
+cat licences/sdl3.txt
+for l in libpng-1.6.51/LICENSE lz4-1.10.0/lib/LICENSE zstd-1.5.7/LICENSE rapidyaml-0.12.1-src/LICENSE.txt \
     shaderc-2025.4/LICENSE shaderc-2025.4/third_party/glslang/LICENSE.txt shaderc-2025.4/third_party/spirv-headers/LICENSE \
     shaderc-2025.4/third_party/spirv-tools/LICENSE; do
     image /usr/share/licences/$l | show "$(basename "$(dirname "${l/\/lib\//\/}")"): $(basename $l)"
