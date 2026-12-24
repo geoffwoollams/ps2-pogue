@@ -230,7 +230,7 @@ mkdir -p "$work/window"
 env SDL_VIDEO_DRIVER=nonsense PS2_POGUE_DATA="$work/window/data" timeout $((20 * slower)) "$program" launch "$game" --bios "$BIOS" > "$work/window/out" 2> /dev/null; code window no-window
 # the same game twice, with the same cards
 DATA=$work/twice play twice-1 "$game" 0 <<< "500 quit" &
-until [ -s "$work/twice/log.txt" ] || ! kill -0 $! 2> /dev/null; do sleep 0.5; done; sleep $((slower > 1 ? 10 : 2))
+until grep -qs "^core: Loading BIOS" "$work/twice/log.txt" || ! kill -0 $! 2> /dev/null; do sleep 0.1; done
 DATA=$work/twice play twice-2 "$game" 1 <<< "1 quit"; code twice-2 already-running; wait $!
 # several games started at the same moment
 for n in 1 2 3 4; do { play "together-$n" "$game" 0 <<< "50 quit"; } & done; wait
