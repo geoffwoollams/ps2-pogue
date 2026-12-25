@@ -215,6 +215,22 @@ for f in "cd/Test Game (Europe).cue" "cso/Test Game (Europe).cso" "gz/Test Game 
 801 quit"
     red "$work/$name/1.png" "$f's picture"
 done
+# the index of a .gz is kept under its size too, as another can have the same name, and an older one gets that name
+size=$(stat -c %s "$work/discs/gz/Test Game (Europe).iso.gz") index=$work/kind-gz/data/core/cache/Test\ Game\ \(Europe\).iso.gz.index
+[ -s "$index.$size" ] && [ ! -e "$index" ] && ok || bad "the index of a .gz"
+mv "$index.$size" "$index"
+play kind-gz "$work/discs/gz/Test Game (Europe).iso.gz" 0 <<< "50 quit"
+log kind-gz "index read from disk"; [ -s "$index.$size" ] && [ ! -e "$index" ] && ok || bad "the index of a .gz from before"
+# but not one that another image of that name has left
+python3 -I - "$index.$size" "$index" "$(stat -c %s "$work/discs/Test Game (Europe).iso")" <<'P'
+import struct, sys
+data, unpacked = open(sys.argv[1], "rb").read(), struct.pack("<q", int(sys.argv[3]))
+assert data.count(unpacked, 0, 60) == 1
+open(sys.argv[2], "wb").write(data.replace(unpacked, struct.pack("<q", int(sys.argv[3]) + 2048), 1))
+P
+rm "$index.$size"
+play kind-gz "$work/discs/gz/Test Game (Europe).iso.gz" 0 <<< "50 quit"
+not_in_log kind-gz "index read from disk"; [ -s "$index.$size" ] && [ -s "$index" ] && ok || bad "the index of another .gz"
 # a block that says it is far larger than its place in memory: the game can't start, but nothing breaks
 play long-block "$work/discs/odd/long-block.cso" 0 <<< "300 quit"; log long-block "index is damaged"
 touch "$work/2.done"; } > "$work/2.log" 2>&1 &

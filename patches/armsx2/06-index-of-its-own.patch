@@ -1,0 +1,32 @@
+diff --git a/pcsx2/CDVD/GzippedFileReader.cpp b/pcsx2/CDVD/GzippedFileReader.cpp
+index 2fb077c684..664fa89f85 100644
+--- a/pcsx2/CDVD/GzippedFileReader.cpp
++++ b/pcsx2/CDVD/GzippedFileReader.cpp
+@@ -130,7 +130,26 @@ static std::string ApplyTemplate(const std::string& name, const std::string& bas
+ static std::string iso2indexname(const std::string& isoname, Error* error)
+ {
+ 	const std::string& appRoot = EmuFolders::DataRoot;
+-	return ApplyTemplate("gzip index", appRoot, Host::GetBaseStringSettingValue("EmuCore", "GzipIsoIndexTemplate", "$(f).pindex.tmp"), isoname, false, error);
++	const std::string index = ApplyTemplate("gzip index", appRoot, Host::GetBaseStringSettingValue("EmuCore", "GzipIsoIndexTemplate", "$(f).pindex.tmp"), isoname, false, error);
++	// Another image can have the same name, and with its index this one would be read from the wrong places.
++	const s64 size = FileSystem::GetPathFileSize(isoname.c_str());
++	if (index.empty() || size <= 0)
++		return index;
++	const std::string own = index + "." + std::to_string(size);
++	if (!FileSystem::FileExists(own.c_str()) && FileSystem::FileExists(index.c_str()))
++	{
++		// One from before gets this name if it is this image's: a .gz ends with the size of what is in it
++		u32 unpacked = 0;
++		auto fp = FileSystem::OpenManagedCFile(isoname.c_str(), "rb");
++		Access* const old = ReadIndexFromFile(index.c_str());
++		const bool ours = old && fp && FileSystem::FSeek64(fp.get(), size - 4, SEEK_SET) == 0 &&
++			std::fread(&unpacked, sizeof(unpacked), 1, fp.get()) == 1 && static_cast<u32>(old->uncompressed_size) == unpacked;
++		if (old)
++			free_index(old);
++		if (ours)
++			FileSystem::RenamePath(index.c_str(), own.c_str());
++	}
++	return own;
+ }
+ 
+ 
