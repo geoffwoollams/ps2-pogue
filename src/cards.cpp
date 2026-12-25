@@ -3,11 +3,16 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <atomic>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <thread>
 
@@ -103,11 +108,14 @@ std::vector<uint8_t> NewCard()
   return card;
 }
 
+int s_lock = -1;
+std::atomic<bool> s_hang;
 std::thread s_sync;
 std::atomic<bool> s_syncing;
 
 bool Sync(const std::string& path)
 {
+  while (s_hang) sleep(1);
   const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (file < 0) return false;
   const bool good = fsync(file) == 0;
@@ -120,8 +128,8 @@ bool Lock(const fs::path& folder)
 {
   s_folder = folder;
   // Held until the program ends
-  const int file = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-  return file >= 0 && flock(file, LOCK_EX | LOCK_NB) == 0;
+  s_lock = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  return s_lock >= 0 && flock(s_lock, LOCK_EX | LOCK_NB) == 0;
 }
 
 bool Prepare(bool second)
@@ -196,5 +204,41 @@ bool Finish()
   for (const Card& card : s_cards) good = Sync(card.path) && good;
   return good;
 }
+
+void Rescue()
+{
+  constexpr int MOST_FILES = 4096;
+  constexpr long PATIENCE = 700;
+  if (s_cards.empty()) return;
+  // (fork would wait for malloc's locks)
+  const long child = syscall(SYS_clone, SIGCHLD, 0, 0, 0, 0);
+  if (child == 0)
+  {
+    // A stuck thread may hold the lock of a card's file: then this never gets to write it, and is ended by the alarm
+    signal(SIGALRM, SIG_DFL);
+    for (const int crash : {SIGSEGV, SIGBUS, SIGABRT}) signal(crash, SIG_DFL);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
+    alarm(20);
+    // It keeps the cards and their lock, but not the window, nor what the launcher reads
+    for (int file = 0; file < MOST_FILES; ++file)
+    {
+      struct stat info;
+      if (file != s_lock && (file <= STDERR_FILENO || (fstat(file, &info) == 0 && !S_ISREG(info.st_mode)))) close(file);
+    }
+    std::fflush(nullptr);
+    for (const Card& card : s_cards)
+      if (const int file = open(card.path.c_str(), O_RDONLY | O_CLOEXEC); file >= 0) fsync(file), close(file);
+    _exit(0);
+  }
+  for (long waited = 0; child > 0 && waited < PATIENCE && waitpid(pid_t(child), nullptr, WNOHANG) == 0; waited += 10)
+  {
+    const timespec time{0, 10'000'000};
+    nanosleep(&time, nullptr);
+  }
+}
+
+void Hang() { s_hang = true; }
 
 } // namespace pogue::cards

@@ -4,6 +4,7 @@
 #include "discs.h"
 #include "input.h"
 #include "script.h"
+#include "watch.h"
 
 #include "PrecompiledHeader.h"
 #include "CDVD/CDVD.h"
@@ -14,6 +15,7 @@
 #include "ImGui/ImGuiManager.h"
 #include "Input/InputManager.h"
 #include "MTGS.h"
+#include "MTVU.h"
 #include "PerformanceMetrics.h"
 #include "R5900.h"
 #include "SIO/Memcard/MemoryCardFile.h"
@@ -29,12 +31,15 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <deque>
+#include <fstream>
 #include <mutex>
 #include <random>
 #include <thread>
@@ -59,12 +64,28 @@ WindowInfo s_window;
 
 std::atomic<float> s_display_rate{60};
 std::atomic<bool> s_presenting;
-std::atomic<bool> s_kept; // the memory cards and the console's settings are on the disk, and the game has ended
+std::atomic<uint64_t> s_alive; // when the console was last seen to do something
+void (*s_look)(uint64_t waited);
 std::string s_last_error; // the console's thread
 bool s_cold; // and this: no game has begun yet, nor a state been loaded
 
+// The window's thread waits, and still sees when the player wants out
+template <typename Ready>
+void WaitForConsole(std::unique_lock<std::mutex>& lock, Ready ready)
+{
+  const uint64_t start = watch::Now();
+  while (!s_to_window.wait_for(lock, std::chrono::milliseconds(100), ready))
+  {
+    if (!s_look) continue;
+    lock.unlock();
+    s_look(watch::Now() - start);
+    lock.lock();
+  }
+}
+
 bool RunQueue()
 {
+  s_alive = watch::Now();
   bool any = false;
   while (true)
   {
@@ -165,6 +186,7 @@ void Main(Start start)
     s_problem = problem;
     s_booted = problem.empty();
     s_ended = !s_booted;
+    watch::Reached(s_booted ? watch::Stage::Playing : watch::Stage::Closing);
     s_to_window.notify_all();
   }
   while (problem.empty())
@@ -194,7 +216,14 @@ void Main(Start start)
   }
   if (problem.empty())
   {
-    s_kept = Keep(start.bios_folder / "bios.nvm");
+    watch::Reached(watch::Stage::Keeping);
+    if (Keep(start.bios_folder / "bios.nvm"))
+    {
+      watch::Reached(watch::Stage::Kept);
+      // Not reached if one of the two threads is stuck
+      if (THREAD_VU1) vu1Thread.WaitVU();
+      MTGS::RunOnGSThread([] { watch::Reached(watch::Stage::Closing); });
+    }
     VMManager::Shutdown(false);
   }
   VMManager::Internal::CPUThreadShutdown();
@@ -273,11 +302,11 @@ std::string Boot(const Start& start)
   s_lock_step = start.lock_step;
   s_thread = std::thread(Main, start);
   std::unique_lock lock(s_lock);
-  s_to_window.wait(lock, [] { return s_booted || s_ended; });
+  WaitForConsole(lock, [] { return s_booted || s_ended; });
   return s_problem;
 }
 
-void Stop(int status)
+void Stop()
 {
   if (!s_thread.joinable()) return;
   {
@@ -286,25 +315,6 @@ void Stop(int status)
     s_to_console.notify_all();
   }
   Later([] { VMManager::SetState(VMState::Stopping); });
-  // Pogue waits eight seconds
-#ifdef POGUE_ARMSX2
-  // More for tests/aarch64.sh, where the processor is a hundred times too slow
-  const char* const longer = std::getenv("PS2_POGUE_STOP_SECONDS");
-  const int seconds = longer ? std::atoi(longer) : 6;
-#else
-  constexpr int seconds = 6;
-#endif
-  // Until the program has ended, with its window
-  std::thread([=] {
-    std::this_thread::sleep_for(std::chrono::seconds(seconds));
-    const bool kept = s_kept;
-    Log("error the console doesn't stop%s", kept ? ", but the memory cards and its settings are written" : "");
-    if (kept) _exit(status);
-    cards::Finish();
-    if (!status) Fail("core-failed", "the game doesn't stop: log.txt says why");
-    std::fflush(stdout);
-    _exit(1);
-  }).detach();
   s_thread.join();
 }
 
@@ -337,9 +347,12 @@ bool Do(const std::function<void()>& what)
     s_to_window.notify_all();
   });
   std::unique_lock lock(s_lock);
-  s_to_window.wait(lock, [&] { return *done || s_ended; });
+  WaitForConsole(lock, [&] { return *done || s_ended; });
   return *done;
 }
+
+uint64_t Quiet() { return watch::Now() - s_alive; }
+void WhileWaiting(void (*look)(uint64_t waited)) { s_look = look; }
 
 void SetPaused(bool paused)
 {
@@ -410,6 +423,31 @@ void EndTurn()
   s_turn = false;
   s_to_console.notify_all();
 }
+
+bool Hang(const std::string& thread)
+{
+  struct sigaction stuck{};
+  stuck.sa_handler = [](int) { for (;;) {} };
+  sigaction(SIGUSR2, &stuck, nullptr);
+  std::error_code error;
+  for (const fs::directory_entry& task : fs::directory_iterator("/proc/self/task", error))
+  {
+    std::ifstream file(task.path() / "comm");
+    std::string name;
+    if (std::getline(file, name) && name.rfind(thread, 0) == 0)
+      return syscall(SYS_tgkill, getpid(), std::atoi(task.path().filename().c_str()), SIGUSR2) == 0;
+  }
+  return false;
+}
+
+void WriteCard()
+{
+  Do([] {
+    const u8 zeros[16]{};
+    FileMcd_Save(0, 0, zeros, (8 << 20) / 512 * 528 - 16, sizeof zeros);
+  });
+}
+
 
 Report Measure()
 {

@@ -27,9 +27,14 @@ struct Start
 void SetWindow(SDL_Window* window);
 // Starts the thread and the game. Returns what went wrong, or nothing
 std::string Boot(const Start& start);
-// Ends both. The program itself ends with this status should that get stuck, or with 1 if what the player keeps isn't written by then
-void Stop(int status = 0);
+// Ends both, after watch::End, which sees to it that this doesn't take for ever
+void Stop();
 bool Running();
+
+// How long ago the console finished a frame or looked for something to do, in milliseconds
+uint64_t Quiet();
+// Called with the milliseconds so far, about every tenth of a second, while the window's thread waits for the console
+void WhileWaiting(void (*look)(uint64_t waited));
 
 // Does something on the console's thread, between two frames, and waits for it. False if the console has ended
 bool Do(const std::function<void()>& what);
@@ -55,6 +60,10 @@ bool ChangeDisc(const fs::path& image);
 // until EndTurn
 bool BeginTurn(int milliseconds);
 void EndTurn();
+// For tests: the thread of this name never does anything again. False if there is none
+bool Hang(const std::string& thread);
+// For tests: writes to the last page of the first memory card, as a game does
+void WriteCard();
 
 struct Report
 {

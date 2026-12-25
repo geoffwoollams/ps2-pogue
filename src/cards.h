@@ -16,5 +16,11 @@ bool Prepare(bool second);
 void Update();
 // After the console has stopped: false if a card isn't on the disk
 bool Finish();
+// When the program can't go on, or is about to crash: what PCSX2 hasn't sent to the files yet is written by a process of its own, waited
+// for at most 0.7 seconds. For signal handlers too
+void Rescue();
+
+// For tests: a disk that no longer answers
+void Hang();
 
 } // namespace pogue::cards

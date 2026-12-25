@@ -11,7 +11,7 @@
 namespace pogue::picture {
 
 // The menu is one thread's at a time: the window's thread and the drawing thread hold this while they use it
-extern std::mutex g_menu;
+extern std::timed_mutex g_menu;
 // Null takes it away
 void SetMenu(PogueOverlay* menu);
 void ShowRate(bool show);

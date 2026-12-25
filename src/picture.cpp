@@ -18,7 +18,7 @@ extern int g_pogue_picture_top;
 
 namespace pogue::picture {
 
-std::mutex g_menu;
+std::timed_mutex g_menu;
 
 namespace {
 

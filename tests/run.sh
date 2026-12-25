@@ -443,6 +443,57 @@ if [ -n "${UINPUT:-}" ]; then
 fi
 touch "$work/5.done"; } > "$work/5.log" 2>&1 &
 wait
+# A part of the program gets stuck, and the game is told to end: it has to be gone in MOST milliseconds, counted from the signal, or
+# from the "hang" in the log where the script does what the player does, a second later. After the others, as this measures time.
+# stuck NAME EXPECTED-STATUS MOST term|script < SCRIPT
+stuck() {
+    local name=$1 status=$2 most=$3 how=$4 dir=$work/$1
+    mkdir -p "$dir"; cat > "$dir/script"
+    env HOME="$dir" PS2_POGUE_DATA="$dir/data" PS2_POGUE_STOP_SECONDS=$((2 * slower)) \
+        PS2_POGUE_SCRIPT="$dir/script" "$program" launch "$game" --windowed --bios "$BIOS" > "$dir/out" 2> "$dir/err" &
+    local pid=$! start took got
+    for ((i = 0; i < 1200 * slower; i++)); do grep -qs "^hang" "$dir/data/log.txt" && break; sleep 0.05; done
+    if [ "$how" = term ]; then sleep 0.5; start=${EPOCHREALTIME/./}; kill -TERM $pid; else start=${EPOCHREALTIME/./}; fi
+    while kill -0 $pid 2> /dev/null; do [ $(((${EPOCHREALTIME/./} - start) / 1000)) -lt $((30000 * slower)) ] || kill -9 $pid; sleep 0.02; done
+    wait $pid; got=$?; took=$(((${EPOCHREALTIME/./} - start) / 1000))
+    echo "$name: $got after $took ms" >> "$work/times"
+    [ $got = "$status" ] && [ $took -lt $((most * slower)) ] && ok || bad "$name: exit status $got after $took ms"
+    [ "$status" = 0 ] || code "$name" core-failed
+}
+# the card's last bytes, which the script's "card" wrote just before
+written() {
+    [ "$(stat -c %s "$work/$1/data/cards/SLES-99901/card1.ps2")" = 8650752 ] && [ "$(tail -c 16 "$work/$1/data/cards/SLES-99901/card1.ps2" | tr -d '\0' | wc -c)" = 0 ] && ok || bad "$1: the card isn't written"
+}
+{
+for part in console drawing; do
+    { stuck "stuck-$part" 1 3500 term <<< "50 card
+50 hang $part"; written "stuck-$part"; log "stuck-$part" "error the console doesn't stop$"; } &
+done
+stuck stuck-menu 1 3500 term <<< "50 hang menu" &
+# (this game doesn't use the vector units, so the console goes on, all is kept, and only closing the thread takes for ever)
+{ stuck stuck-vectors 0 7500 term <<< "50 card
+50 hang vectors"; written stuck-vectors; log stuck-vectors "doesn't stop, but"; } &
+wait
+{ stuck stuck-disk 1 7500 script <<< "50 card
+50 hang disk
+51 quit"; written stuck-disk; } &
+stuck stuck-end 0 7000 script <<< "50 hang end
+51 quit" &
+# the graphics are stuck while the game is paused: it can still be kept
+{ stuck stuck-paused 0 3500 script <<< "50 card
+51 menu
+90 hang drawing
+91 quit"; written stuck-paused; } &
+wait
+for part in console drawing menu; do
+    for how in close button; do { stuck "$how-$part" 1 4500 script <<< "50 later 1 $how
+50 hang $part"; } & done
+done
+wait
+# this opens the menu if the game is only held up, so it ends one that is frozen for ten seconds
+stuck keys 1 14000 script <<< "50 later 1 keys
+50 hang console"
+touch "$work/6.done"; } > "$work/6.log" 2>&1
 not_in_log starts "lan:" # a game that doesn't use the network opens nothing
 names=$(SLOWER=$slower "$PWD/tests/names.sh" "$program" "$game" "$BIOS" 2>&1)
 if grep -q "^names.sh: .* is missing" <<< "$names"; then echo "$names, so the names a desktop shows were not looked at"
@@ -454,7 +505,7 @@ else echo "no BIOS given: nothing was started"; fi
 "$program" controllers > "$work/controllers.json" && [ "$(json "$work/controllers.json" 'type(d).__name__')" = list ] && ok || bad controllers
 after=$(cd "$work/discs" && find . | sort | xargs -d '\n' stat -c '%n %s %Y' | sha256sum)
 [ "$before" = "$after" ] && ok || bad "something was written beside the discs"
-for n in 1 2 3 4 5; do
+for n in 1 2 3 4 5 6; do
     [ -f "$work/$n.log" ] || continue
     cat "$work/$n.log"
     [ -e "$work/$n.done" ] || bad "part $n of the tests stopped in the middle"
