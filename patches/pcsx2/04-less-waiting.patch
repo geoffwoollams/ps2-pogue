@@ -1,0 +1,44 @@
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
+index 5f8b2ba4e4..4785d0a7ab 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
+@@ -245,8 +245,8 @@ std::optional<VKShaderCache::SPIRVCodeVector> VKShaderCache::CompileShaderToSPV(
+ 	if (debug)
+ 		dyn_shaderc::shaderc_compile_options_set_generate_debug_info(options);
+ #endif
+-	dyn_shaderc::shaderc_compile_options_set_optimization_level(
+-		options, debug ? shaderc_optimization_level_zero : shaderc_optimization_level_performance);
++	// ps2-pogue: the graphics card's driver optimises it anyway. Doing it here too takes more than twice as long as the rest, while the game waits
++	dyn_shaderc::shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_zero);
+ 
+ 	const shaderc_compilation_result_t result = dyn_shaderc::shaderc_compile_into_spv(
+ 		dyn_shaderc::s_compiler, source.data(), source.length(), static_cast<shaderc_shader_kind>(stage), "source",
+diff --git a/pcsx2/VMManager.cpp b/pcsx2/VMManager.cpp
+index 23c8b44ae3..c36e456a2a 100644
+--- a/pcsx2/VMManager.cpp
++++ b/pcsx2/VMManager.cpp
+@@ -2287,19 +2287,11 @@ void VMManager::Internal::Throttle()
+ 		return;
+ 	}
+ 
+-	// Conversion of delta from CPU ticks (microseconds) to milliseconds
+-	const s32 msec = static_cast<s32>((sDeltaTime * -1000) / static_cast<s64>(GetTickFrequency()));
+-
+-	// If any integer value of milliseconds exists, sleep it off.
+-	// Prior comments suggested that 1-2 ms sleeps were inaccurate on some OSes;
+-	// further testing suggests instead that this was utter bullshit.
+-	if (msec > 1)
+-	{
+-		Threading::Sleep(msec - 1);
+-	}
+-
+-	// Conversion to milliseconds loses some precision; after sleeping off whole milliseconds,
+-	// spin the thread without sleeping until we finally reach our expected end time.
++	// ps2-pogue: sleeps until half a millisecond before that, which is more than it takes to wake up again, and spins for the rest.
++	// Sleeping for whole milliseconds left one or two of each frame to spin for
++	const s64 spin = static_cast<s64>(GetTickFrequency()) / 2000;
++	if (-sDeltaTime > spin)
++		Threading::SleepUntil(uExpectedEnd - spin);
+ 	while (GetCPUTicks() < uExpectedEnd)
+ 	{
+ 	}

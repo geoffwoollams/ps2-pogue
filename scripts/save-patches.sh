@@ -29,6 +29,7 @@ for each in pcsx2 armsx2; do
     # (armsx2 gives each its own name already)
     [ $each = armsx2 ] || save 02-several-at-once.patch pcsx2/GS/GS.cpp
     save 03-numbers-in-patches.patch pcsx2/Patch.cpp
+    [ $each = armsx2 ] || save 04-less-waiting.patch pcsx2/VMManager.cpp pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
     finish
 done
 touch build/prepared
