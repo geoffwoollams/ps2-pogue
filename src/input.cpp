@@ -89,6 +89,7 @@ std::mutex s_lock;  // for the two above and the two below: the console asks on 
 bool s_rumble;
 bool s_only; // --only-players: a device that wasn't named is another copy's
 uint16_t s_asked[PORTS][2]; // how strongly the game wants each to shake
+bool s_told; // the window's thread, which may be waiting for an event, that this has changed
 
 int PortOf(const std::string& id)
 {
@@ -438,6 +439,7 @@ int PlaceOf(int player)
 void Update()
 {
   std::lock_guard lock(s_lock);
+  s_told = false;
   if (!s_rumble) return;
   for (auto& [id, device] : s_devices)
     if (device.gamepad) Shake(device, s_asked[device.port][0], s_asked[device.port][1]);
@@ -491,10 +493,23 @@ void Feed()
 void InputManager::SetPadVibrationIntensity(u32 place, float large, float small)
 {
   using namespace pogue;
-  std::lock_guard lock(s_lock);
-  for (int player = 0; player < input::Players(); ++player)
-    if (input::PlaceOf(player) == int(place))
-      s_asked[player][0] = uint16_t(std::clamp(large, 0.0f, 1.0f) * 65535), s_asked[player][1] = uint16_t(std::clamp(small, 0.0f, 1.0f) * 65535);
+  const uint16_t strength[2] = {uint16_t(std::clamp(large, 0.0f, 1.0f) * 65535), uint16_t(std::clamp(small, 0.0f, 1.0f) * 65535)};
+  bool tell = false;
+  {
+    std::lock_guard lock(s_lock);
+    for (int player = 0; player < input::Players(); ++player)
+    {
+      if (input::PlaceOf(player) != int(place) || !std::memcmp(s_asked[player], strength, sizeof strength)) continue;
+      std::memcpy(s_asked[player], strength, sizeof strength);
+      tell |= std::any_of(s_devices.begin(), s_devices.end(), [&](const auto& each) { return each.second.gamepad && each.second.port == player; });
+    }
+    tell = tell && s_rumble && !s_told;
+    s_told |= tell;
+  }
+  if (!tell) return;
+  SDL_Event event{};
+  event.type = SDL_EVENT_USER;
+  SDL_PushEvent(&event);
 }
 
 void InputManager::PauseVibration()
