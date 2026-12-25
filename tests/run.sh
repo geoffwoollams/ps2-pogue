@@ -310,6 +310,14 @@ play patched-5 "$game" 0 --set no_interlacing=off <<< "fast on
 300 quit"
 red "$work/patched-5/1.png" "the picture of patched-5"
 not_in_log patched-5 "Enabled patch"
+# a picture taken while the console shows none, of a game whose borders are cut off. The patch turns its screens off once some frames are drawn
+mkdir -p "$work/blank/data/patches"
+printf '[Blank]\npatch=1,EE,E00160FF,extended,301004B0\npatch=1,EE,201000B0,extended,FE000000\n' > "$work/blank/data/patches/SLES-99901_$sum.pnach"
+play blank "$game" 0 --set core.EmuCore/GS/CropBottom=2 --patch Blank <<< "fast on
+60 shot @1.png
+400 shot @2.png
+402 quit"
+red "$work/blank/1.png" "the picture before the screen is blank"; log blank "^stopped"
 touch "$work/3.done"; } > "$work/3.log" 2>&1 &
 
 {

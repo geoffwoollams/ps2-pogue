@@ -1,5 +1,5 @@
 diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
-index 1d77040963..fdc5beec6f 100644
+index 1d77040963..d34f0dda09 100644
 --- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
 +++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
 @@ -311,6 +311,8 @@ static float GetCurrentAspectRatioFloat(bool is_progressive)
@@ -11,7 +11,17 @@ index 1d77040963..fdc5beec6f 100644
  static GSVector4 CalculateDrawDstRect(s32 window_width, s32 window_height, const GSVector4i& src_rect, const GSVector2i& src_size, GSDisplayAlignment alignment, bool flip_y, bool is_progressive)
  {
  	const float f_width = static_cast<float>(window_width);
-@@ -661,9 +663,9 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
+@@ -451,6 +453,9 @@ static GSVector4i CalculateDrawSrcRect(const GSTexture* src, const GSVector2i re
+ 	const int top = static_cast<int>(static_cast<float>(GSConfig.Crop[1] * scale.y) * upscale);
+ 	const int right =  size.x - static_cast<int>(static_cast<float>(GSConfig.Crop[2] * scale.x) * upscale);
+ 	const int bottom = size.y - static_cast<int>(static_cast<float>(GSConfig.Crop[3] * scale.y) * upscale);
++	// ps2-pogue: a blank picture has no size of its own, which makes the borders larger than all of it
++	if (right <= left || bottom <= top)
++		return GSVector4i(0, 0, size.x, size.y);
+ 	return GSVector4i(left, top, right, bottom);
+ }
+ 
+@@ -661,9 +666,9 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
  		{
  			src_rect = CalculateDrawSrcRect(current, m_real_size);
  			src_uv = GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy();
@@ -23,7 +33,7 @@ index 1d77040963..fdc5beec6f 100644
  			s_last_draw_rect = draw_rect;
  
  			if (GSConfig.CASMode != GSCASMode::Disabled)
-@@ -964,9 +966,9 @@ void GSRenderer::PresentCurrentFrame()
+@@ -964,9 +969,9 @@ void GSRenderer::PresentCurrentFrame()
  		{
  			const GSVector4i src_rect(CalculateDrawSrcRect(current, m_real_size));
  			const GSVector4 src_uv(GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy());
