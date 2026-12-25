@@ -3,6 +3,7 @@
 bridge() of tests/images.py, and this as a third console. Run by tests/run.sh: lan.py PROGRAM DISC BIOS FOLDER"""
 import atexit
 import fcntl
+import glob
 import os
 import random
 import re
@@ -291,6 +292,15 @@ if len(macs) == 2:
     known = {bytes.fromhex(mac.replace(":", "")) for mac in re.findall("console (.{17}) at", first.log())}
     check(known == {b, ME} | {each.mac for each in far}, f"consoles that don't exist: {known}")
 
+    # a great many that come and go don't fill the log, and aren't in the way of the others
+    for number in range(1500):
+        for kind in (HELLO, BYE): me.sendto(packet(kind, b"\0\x04\x1f\xdd" + struct.pack(">H", number) + bytes([172, 30, 252, 1]) + b"many"), places[a])
+        if not number % 25: listen(0.01)
+    listen(1)
+    lines = len(re.findall("(?m)^.*lan: console", first.log()))
+    check(100 < lines <= 200, f"{lines} lines about consoles that come and go")
+    check(goes(a, b, 300) and goes(b, a, 300), "a frame after many consoles")
+
     # Gran Turismo 4's race goes on for each step that comes: not faster than 60 a second, however near the others are
     def race(port, count=120, ahead=3):
         """The seconds until so many steps have come, each sent when the one `ahead` before it has"""
@@ -337,6 +347,15 @@ if len(macs) == 2:
     second.do("save 2")
     listen(1.5)
     second.end()
+    # places outside the adapter's memory: once they are inside again they are the same ones
+    saved = glob.glob(second.folder + "/data/states/*/slot2.lan")
+    check(len(saved) == 1 and os.path.getsize(saved[0]) == 106640, f"the adapter's state: {saved}")
+    for path in saved[:1]:
+        with open(path, "rb") as file: data = bytearray(file.read())
+        struct.pack_into("<I", data, 8 + 0x1004, struct.unpack_from("<I", data, 8 + 0x1004)[0] + 0x40000000)
+        data[65546] |= 0xE0
+        struct.pack_into("<2i", data, 98424, -5000, -3000)
+        with open(path, "wb") as file: file.write(data)
     second.start()
     second.do("300 load 2")
     until = time.time() + 40 * slower

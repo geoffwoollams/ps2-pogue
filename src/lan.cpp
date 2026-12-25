@@ -44,7 +44,8 @@ constexpr size_t HEAD = 8, GREETING = HEAD + 6 + 4 + 4, LEAST = 14, MOST = 1514;
 
 constexpr uint16_t PORT = 27520; // and those after it, for several on one computer
 constexpr int PORTS = 8;
-constexpr size_t STATIONS = 32;
+constexpr size_t STATIONS = 32, COMPUTERS = 2 * STATIONS;
+constexpr int MENTIONS = 200;
 constexpr uint64_t GREET_EVERY = 2000, GONE_AFTER = 15'000, MOVED_AFTER = 5000; // milliseconds
 constexpr uint64_t OFFER_AFTER = 300; // for the others to say which addresses they have
 constexpr uint64_t TALKING = 5000;
@@ -98,7 +99,8 @@ std::atomic<bool> s_used; // by the game
 
 std::mutex s_lock; // for all of these
 int s_socket = -1, s_wake = -1;
-bool s_tried, s_twin, s_other_version;
+bool s_tried, s_twin, s_other_version, s_closing;
+int s_mentioned; // lines about consoles that came or went
 uint16_t s_port;
 uint32_t s_ip; // the game's, or the one it is going to get
 uint64_t s_greeted, s_opened;
@@ -280,6 +282,13 @@ int Rank(const sockaddr_in& at)
   return ntohl(ip) >> 24 == 127 ? 3 : peers_here(ip) ? 2 : peers_in_broadcast(ip) ? 1 : 0;
 }
 
+// Anyone can say so many of them come and go that the log would fill the disk
+bool Mention()
+{
+  if (s_mentioned == MENTIONS) Log("lan: no more consoles that come or go are told of here");
+  return s_mentioned <= MENTIONS && ++s_mentioned <= MENTIONS;
+}
+
 // One that can be reached in several ways stays at the first, but for a better one, or if nothing came that way for a while
 Station* Learn(const Mac& mac, const sockaddr_in& at, int index)
 {
@@ -304,9 +313,9 @@ Station* Learn(const Mac& mac, const sockaddr_in& at, int index)
   if (!peers_here(at.sin_addr.s_addr))
   {
     std::erase_if(s_computers, [&](const Computer& each) { return each.at.s_addr == at.sin_addr.s_addr; });
-    s_computers.push_back({at.sin_addr, index, ASK_TIMES, Now()});
+    if (s_computers.size() < COMPUTERS) s_computers.push_back({at.sin_addr, index, ASK_TIMES, Now()});
   }
-  Log("lan: console %s at %s:%u", Name(mac).c_str(), Name(ntohl(at.sin_addr.s_addr)).c_str(), ntohs(at.sin_port));
+  if (Mention()) Log("lan: console %s at %s:%u", Name(mac).c_str(), Name(ntohl(at.sin_addr.s_addr)).c_str(), ntohs(at.sin_port));
   return station;
 }
 
@@ -505,7 +514,7 @@ size_t Take(uint8_t* data, size_t size, const sockaddr_in& from, int index, uint
     const auto it = std::find_if(s_stations.begin(), s_stations.end(), [&](const Station& each) {
       return each.mac == mac && each.at.sin_addr.s_addr == from.sin_addr.s_addr && each.at.sin_port == from.sin_port; });
     if (it == s_stations.end()) return 0;
-    Log("lan: console %s has gone", Name(mac).c_str());
+    if (Mention()) Log("lan: console %s has gone", Name(mac).c_str());
     s_stations.erase(it);
     return 0;
   }
@@ -579,15 +588,18 @@ uint64_t Turn(const uint8_t* frame, size_t size)
   return due > now ? std::min(due - now, LONGEST) : 0;
 }
 
-// Waits for the next frame for the console, but not for long: PCSX2 closes the adapter only between two calls
+// Waits for the next frame for the console: for long only while the game doesn't use the network
 size_t Receive(uint8_t* frame)
 {
-  for (const uint64_t until = Now() + 100; Now() < until;)
+  for (const uint64_t until = Now() + 100;;)
   {
     pollfd files[2] = {};
     uint64_t next = until;
+    bool used;
     {
       std::lock_guard lock(s_lock);
+      used = s_socket >= 0;
+      if (s_closing || (used && Now() >= until)) return 0;
       if (const size_t size = NextReply(frame)) return size;
       if (s_socket >= 0)
       {
@@ -600,7 +612,7 @@ size_t Receive(uint8_t* frame)
       files[0] = {s_wake, POLLIN, 0}, files[1] = {s_socket, POLLIN, 0};
     }
     const uint64_t now = Now();
-    if (poll(files, 2, next > now ? int(next - now) : 0) <= 0) continue;
+    if (poll(files, 2, !used ? -1 : next > now ? int(next - now) : 0) <= 0) continue;
     if (files[0].revents)
     {
       uint64_t count;
@@ -632,7 +644,6 @@ size_t Receive(uint8_t* frame)
     if (!wait || s_replies.size() >= 64) return taken;
     s_replies.push_back({Now() + wait, Bytes(frame, frame + taken), false});
   }
-  return 0;
 }
 
 void ForGame(uint8_t* frame, size_t size)
@@ -645,8 +656,16 @@ void Start()
 {
   std::lock_guard lock(s_lock);
   s_wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-  s_tried = false;
+  s_tried = s_closing = false;
   if (s_used) Open(); // in a loaded state
+}
+
+// Nothing is waited for any more
+void Close()
+{
+  std::lock_guard lock(s_lock);
+  s_closing = true;
+  Wake();
 }
 
 // No thread uses it any more
@@ -705,6 +724,13 @@ void SetAdapter(const std::vector<uint8_t>& saved)
     const dev9Struct now = dev9;
     std::memcpy(static_cast<void*>(&dev9), saved.data(), sizeof dev9);
     dev9.ata = now.ata, dev9.eeprom = now.eeprom, dev9.dma_iop_ptr = nullptr;
+    // Whatever is in the file, these are places in the adapter's own memory
+    dev9.rxbdi %= SMAP_BD_SIZE / 8, dev9.txbdi %= SMAP_BD_SIZE / 8;
+    dev9.rxfifo_wr_ptr %= sizeof dev9.rxfifo, dev9.txfifo_rd_ptr %= sizeof dev9.txfifo;
+    dev9Ru32(SMAP_R_TXFIFO_WR_PTR) %= sizeof dev9.txfifo;
+    dev9.eeprom_address %= 32;
+    const int64_t unread = int64_t(dev9.fifo_bytes_write) - dev9.fifo_bytes_read;
+    if (dev9.fifo_bytes_read < 0 || unread < 0 || unread > SPD_DBUF_AVAIL_MAX * 512) dev9.fifo_bytes_read = dev9.fifo_bytes_write = 0;
   }
   s_used = use;
   DEV9open();
@@ -743,5 +769,6 @@ bool PCAPAdapter::send(NetPacket* packet)
   return true;
 }
 void PCAPAdapter::reloadSettings() {}
+void PCAPAdapter::close() { lan::Close(); }
 std::vector<AdapterEntry> PCAPAdapter::GetAdapters() { return {}; }
 AdapterOptions PCAPAdapter::GetAdapterOptions() { return AdapterOptions::None; }

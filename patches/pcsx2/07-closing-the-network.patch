@@ -1,0 +1,12 @@
+diff --git a/pcsx2/DEV9/pcap_io.h b/pcsx2/DEV9/pcap_io.h
+index ce33e65a8f..91803be98c 100644
+--- a/pcsx2/DEV9/pcap_io.h
++++ b/pcsx2/DEV9/pcap_io.h
+@@ -31,6 +31,7 @@ public:
+ 	//sends the packet and deletes it when done (if successful).rv :true success
+ 	virtual bool send(NetPacket* pkt);
+ 	virtual void reloadSettings();
++	virtual void close();
+ 	virtual ~PCAPAdapter();
+ 	static std::vector<AdapterEntry> GetAdapters();
+ 	static AdapterOptions GetAdapterOptions();
