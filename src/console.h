@@ -53,7 +53,7 @@ struct Picture
   std::vector<uint32_t> pixels;
 };
 Picture TakePicture(int width, int height);
-bool SavePicture(const Picture& picture, const fs::path& path);
+bool SavePicture(Picture picture, const fs::path& path);
 bool ChangeDisc(const fs::path& image);
 
 // With lock_step: waits up to so many milliseconds for the console to finish a frame. True if it did, and then it waits

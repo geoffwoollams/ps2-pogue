@@ -93,8 +93,13 @@ const std::string& Get(const std::string& name)
 {
   const auto it = g_set.find(name);
   if (it != g_set.end()) return it->second;
-  static std::map<std::string, std::string> fallbacks;
-  return fallbacks[name] = Find(name)->fallback;
+  // (more than one thread asks)
+  static const std::map<std::string, std::string> fallbacks = [] {
+    std::map<std::string, std::string> all;
+    for (const Setting& setting : SETTINGS) all[setting.name] = setting.fallback;
+    return all;
+  }();
+  return fallbacks.at(name);
 }
 
 bool On(const std::string& name) { return Get(name) == "on"; }

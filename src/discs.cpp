@@ -544,7 +544,11 @@ struct Search
       Report(DAMAGED.code);
       return {};
     }
-    const Contents contents = ReadSafely(path);
+    // Each disc of a set is looked for more than once while a game starts
+    static std::map<fs::path, Contents> read;
+    auto known = read.find(path);
+    if (known == read.end()) known = read.emplace(path, ReadSafely(path)).first;
+    const Contents& contents = known->second;
     if (!contents.problem.empty())
     {
       Report(contents.problem);

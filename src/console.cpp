@@ -394,12 +394,11 @@ Picture TakePicture(int width, int height)
   return picture;
 }
 
-bool SavePicture(const Picture& picture, const fs::path& path)
+bool SavePicture(Picture picture, const fs::path& path)
 {
   if (picture.pixels.empty()) return false;
-  std::vector<uint32_t> pixels = picture.pixels;
-  for (uint32_t& pixel : pixels) pixel |= 0xFF000000u;
-  const RGBA8Image image(picture.width, picture.height, pixels.data());
+  for (uint32_t& pixel : picture.pixels) pixel |= 0xFF000000u;
+  const RGBA8Image image(picture.width, picture.height, std::move(picture.pixels));
   const auto file = image.SaveToBuffer("a.png");
   return file && WriteFile(path, file->data(), file->size());
 }
