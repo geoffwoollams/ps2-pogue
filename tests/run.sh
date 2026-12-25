@@ -30,7 +30,7 @@ json() { python3 -I -c 'import json, sys
 d = json.load(open(sys.argv[1]))
 print(eval(sys.argv[2]))' "$1" "$2" 2>&1 | tail -1; }
 info() { # PATH EXPRESSION EXPECTED
-    timeout $((30 * slower)) "$program" info "$work/discs/$1" > "$work/info.json" 2> /dev/null
+    timeout $((30 * slower)) "$program" info "$work/discs/$1" > "$work/info.json" 2> "$work/info.err"
     local got; got=$(json "$work/info.json" "$2")
     [ "$got" = "$3" ] && ok || bad "info $1: $2 is $got, not $3"
 }
@@ -45,11 +45,14 @@ info set 'len(d), len(d[0]["discs"]), d[0]["disc_count"], d[0]["id"]' "(1, 2, 2,
 info "set/Two Discs (Europe) (Disc 2).iso" '[x.split("(")[-1] for x in d[0]["discs"]]' "['Disc 1).iso', 'Disc 2).iso']"
 info odd/strange-name.iso 'd[0]["serial"] == "" and d[0]["id"].startswith("DISC-")' True
 info odd/short-folder.iso 'd[0]["id"]' SLES-99908
+for each in whole.chd long-track.chd; do info odd/$each 'd[0]["id"]' SLES-99901; done
 info odd/long-line.iso 'd[0]["id"].startswith("DISC-")' True
 for each in ps1.bin:ps1-disc ps1.cue:ps1-disc ps1.iso:ps1-disc other.iso:not-playstation noise.iso:not-playstation noise.elf:not-playstation \
-    cut.iso:damaged cut.gz:damaged cut.cso:damaged empty.iso:damaged noise.chd:damaged noise.cso:damaged noise.zso:damaged noise.gz:damaged \
+    cut.iso:damaged cut.gz:damaged cut.cso:damaged empty.iso:damaged shift.cso:damaged large-frame.cso:damaged endless.cso:damaged \
+    large-blocks.chd:damaged uneven-blocks.chd:damaged noise.chd:damaged noise.cso:damaged noise.zso:damaged noise.gz:damaged \
     no-bin.cue:damaged text.txt:unsupported-image nothing-here.cue:missing; do
     info "odd/${each%:*}" 'd["error"]["code"]' "${each#*:}"
+    ! grep "ended with signal" "$work/info.err" && ok || bad "reading ${each%:*} crashed"
 done
 # A game patch is for one edition's program, which its checksum tells: ours for the test game, one that isn't, and one commented out
 sum=$(python3 -I - "$work/discs/program/Test Program.elf" <<'P'
@@ -212,6 +215,8 @@ for f in "cd/Test Game (Europe).cue" "cso/Test Game (Europe).cso" "gz/Test Game 
 801 quit"
     red "$work/$name/1.png" "$f's picture"
 done
+# a block that says it is far larger than its place in memory: the game can't start, but nothing breaks
+play long-block "$work/discs/odd/long-block.cso" 0 <<< "300 quit"; log long-block "index is damaged"
 touch "$work/2.done"; } > "$work/2.log" 2>&1 &
 
 {

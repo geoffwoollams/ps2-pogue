@@ -1,0 +1,176 @@
+diff --git a/3rdparty/libchdr/src/libchdr_chd.c b/3rdparty/libchdr/src/libchdr_chd.c
+index 63f1894734..f92e89a6cf 100644
+--- a/3rdparty/libchdr/src/libchdr_chd.c
++++ b/3rdparty/libchdr/src/libchdr_chd.c
+@@ -3058,7 +3058,7 @@ static chd_error hunk_read_into_memory(chd_file *chd, uint32_t hunknum, uint8_t
+ 			case COMPRESSION_PARENT:
+ 				if (chd->parent == NULL)
+ 					return CHDERR_REQUIRES_PARENT;
+-				uint8_t units_in_hunk = chd->header.hunkbytes / chd->header.unitbytes;
++				uint32_t units_in_hunk = chd->header.hunkbytes / chd->header.unitbytes;
+ 
+ 				/* blockoffs is aligned to units_in_hunk */
+ 				if (blockoffs % units_in_hunk == 0) {
+diff --git a/pcsx2/CDVD/ChdFileReader.cpp b/pcsx2/CDVD/ChdFileReader.cpp
+index 94b4591c66..a79d0a8a68 100644
+--- a/pcsx2/CDVD/ChdFileReader.cpp
++++ b/pcsx2/CDVD/ChdFileReader.cpp
+@@ -368,6 +368,15 @@ static chd_file* OpenCHD(const std::string& filename, FileSystem::ManagedCFilePt
+ 		return nullptr;
+ 	}
+ 
++	// Hunks of the parent are read into buffers made for hunks of this one.
++	if (chd_get_header(parent_chd)->hunkbytes != header.hunkbytes)
++	{
++		Console.Error(fmt::format("Failed to open CHD '{}': Its parent has hunks of another size", filename));
++		Error::SetString(error, "The parent CHD has hunks of another size.");
++		chd_close(parent_chd);
++		return nullptr;
++	}
++
+ 	// Our last core file wrapper got freed, so make a new one.
+ 	core_wrapper = new ChdCoreFileWrapper(fp.get(), ChdCoreFileWrapper::FromCoreFile(chd_core_file(parent_chd)));
+ 	// Now try re-opening with the parent.
+@@ -404,6 +413,13 @@ bool ChdFileReader::Open2(std::string filename, Error* error)
+ 	// CHD likes to use full 2448 byte blocks, but keeps the +24 offset of source ISOs
+ 	// The rest of PCSX2 likes to use 2448 byte buffers, which can't fit that so trim blocks instead
+ 	m_internalBlockSize = chd_header->unitbytes;
++	// Whole blocks are copied out of a hunk, however many it says it has.
++	if (m_internalBlockSize == 0 || hunk_size == 0 || hunk_size % m_internalBlockSize != 0)
++	{
++		Error::SetString(error, "CHD hunks are not made of whole blocks.");
++		Close2();
++		return false;
++	}
+ 
+ 	// The file size in the header is incorrect, each track gets padded to a multiple of 4 frames.
+ 	// (see chdman.cpp from MAME). Instead, we pull the real frame count from the TOC.
+@@ -482,7 +498,7 @@ bool ChdFileReader::ParseTOC(u64* out_frame_count)
+ 
+ 	for (int search_index = 0;; search_index++)
+ 	{
+-		char metadata_str[256];
++		char metadata_str[256] = {}; // Its last byte is never written, so that it always ends.
+ 		char type_str[256];
+ 		char subtype_str[256];
+ 		char pgtype_str[256];
+@@ -490,7 +506,7 @@ bool ChdFileReader::ParseTOC(u64* out_frame_count)
+ 		u32 metadata_length;
+ 
+ 		int track_num = 0, frames = 0, pregap_frames = 0, postgap_frames = 0;
+-		chd_error err = chd_get_metadata(ChdFile, CDROM_TRACK_METADATA2_TAG, search_index, metadata_str, sizeof(metadata_str),
++		chd_error err = chd_get_metadata(ChdFile, CDROM_TRACK_METADATA2_TAG, search_index, metadata_str, sizeof(metadata_str) - 1,
+ 			&metadata_length, nullptr, nullptr);
+ 		if (err == CHDERR_NONE)
+ 		{
+@@ -504,7 +520,7 @@ bool ChdFileReader::ParseTOC(u64* out_frame_count)
+ 		else
+ 		{
+ 			// try old version
+-			err = chd_get_metadata(ChdFile, CDROM_TRACK_METADATA_TAG, search_index, metadata_str, sizeof(metadata_str),
++			err = chd_get_metadata(ChdFile, CDROM_TRACK_METADATA_TAG, search_index, metadata_str, sizeof(metadata_str) - 1,
+ 				&metadata_length, nullptr, nullptr);
+ 			if (err != CHDERR_NONE)
+ 			{
+diff --git a/pcsx2/CDVD/CsoFileReader.cpp b/pcsx2/CDVD/CsoFileReader.cpp
+index 7493b5be90..547507ba71 100644
+--- a/pcsx2/CDVD/CsoFileReader.cpp
++++ b/pcsx2/CDVD/CsoFileReader.cpp
+@@ -29,6 +29,9 @@ struct CsoHeader
+ };
+ 
+ static const u32 CSO_READ_BUFFER_SIZE = 256 * 1024;
++static const u32 CSO_MAX_FRAME_SIZE = 16 * 1024 * 1024;
++static const u8 CSO_MAX_ALIGN = 24;
++static const u64 CSO_MAX_TOTAL_BYTES = 1ULL << 40;
+ 
+ CsoFileReader::CsoFileReader() = default;
+ 
+@@ -60,6 +63,12 @@ bool CsoFileReader::ValidateHeader(const CsoHeader& hdr, Error* error)
+ 		Error::SetString(error, "CSO frame size must be at least one sector.");
+ 		return false;
+ 	}
++	// Far more than any disc or program for making these has: the sizes of the buffers and the index are made of them.
++	if (hdr.frame_size > CSO_MAX_FRAME_SIZE || hdr.align > CSO_MAX_ALIGN || hdr.total_bytes == 0 || hdr.total_bytes > CSO_MAX_TOTAL_BYTES)
++	{
++		Error::SetString(error, "CSO header has impossible sizes.");
++		return false;
++	}
+ 
+ 	// All checks passed, this is a good CSO header.
+ 	return true;
+@@ -143,14 +152,8 @@ bool CsoFileReader::InitializeBuffers(Error* error)
+ 	u32 numFrames = (u32)((m_totalSize + m_frameSize - 1) / m_frameSize);
+ 
+ 	// We might read a bit of alignment too, so be prepared.
+-	if (m_frameSize + (1 << m_indexShift) < CSO_READ_BUFFER_SIZE)
+-	{
+-		m_readBuffer = std::make_unique<u8[]>(CSO_READ_BUFFER_SIZE);
+-	}
+-	else
+-	{
+-		m_readBuffer = std::make_unique<u8[]>(m_frameSize + (1 << m_indexShift));
+-	}
++	m_readBufferSize = std::max<u32>(CSO_READ_BUFFER_SIZE, m_frameSize + (1u << m_indexShift));
++	m_readBuffer = std::make_unique<u8[]>(m_readBufferSize);
+ 
+ 	const u32 indexSize = numFrames + 1;
+ 	m_index = std::make_unique<u32[]>(indexSize);
+@@ -228,6 +231,13 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
+ 	const u64 frameRawPos = (u64)index0 << m_indexShift;
+ 	const u64 frameRawSize = (u64)(index1 - index0) << m_indexShift;
+ 
++	// The index is part of the file, and may say anything.
++	if (compressed && frameRawSize > m_readBufferSize)
++	{
++		Console.Error("CSO index is damaged.");
++		return 0;
++	}
++
+ 	if (!compressed)
+ 	{
+ 		if (m_file_cache)
+@@ -235,7 +245,7 @@ int CsoFileReader::ReadChunk(void* dst, s64 chunkID)
+ 			if (frameRawPos >= m_file_cache_size)
+ 				return 0;
+ 
+-			const size_t read_count = std::min<size_t>(m_file_cache_size - frameRawPos, frameRawSize);
++			const size_t read_count = std::min<size_t>({m_file_cache_size - frameRawPos, frameRawSize, m_frameSize});
+ 			std::memcpy(dst, &m_file_cache[frameRawPos], read_count);
+ 			return static_cast<int>(read_count);
+ 		}
+diff --git a/pcsx2/CDVD/CsoFileReader.h b/pcsx2/CDVD/CsoFileReader.h
+index 093b2a9d73..dac01893ee 100644
+--- a/pcsx2/CDVD/CsoFileReader.h
++++ b/pcsx2/CDVD/CsoFileReader.h
+@@ -40,6 +40,7 @@ private:
+ 	u8 m_indexShift = 0;
+ 	bool m_uselz4 = false; // flag to enable LZ4 decompression (ZSO files)
+ 	std::unique_ptr<u8[]> m_readBuffer;
++	u32 m_readBufferSize = 0;
+ 
+ 	std::unique_ptr<u32[]> m_index;
+ 	u64 m_totalSize = 0;
+diff --git a/pcsx2/CDVD/ThreadedFileReader.cpp b/pcsx2/CDVD/ThreadedFileReader.cpp
+index 304fa9b4bf..447290f530 100644
+--- a/pcsx2/CDVD/ThreadedFileReader.cpp
++++ b/pcsx2/CDVD/ThreadedFileReader.cpp
+@@ -49,7 +49,7 @@ size_t ThreadedFileReader::CopyBlocks(void* dst, const void* src, size_t size) c
+ 	{
+ 		for (; csrc < cend; csrc += m_internalBlockSize, cdst += m_blocksize)
+ 		{
+-			memcpy(cdst, csrc, m_blocksize);
++			memcpy(cdst, csrc, std::min<size_t>(m_blocksize, m_internalBlockSize));
+ 		}
+ 		return cdst - static_cast<char*>(dst);
+ 	}
+@@ -368,6 +368,9 @@ int ThreadedFileReader::ReadSync(void* pBuffer, u32 sector, u32 count)
+ 	u32 blocksize = InternalBlockSize();
+ 	u64 offset = (u64)sector * (u64)blocksize + m_dataoffset;
+ 	u32 size = count * blocksize;
++	// Blocks are copied whole, so they can only be read from where one starts.
++	if (m_internalBlockSize && m_dataoffset % m_internalBlockSize)
++		return -1;
+ 	{
+ 		std::lock_guard<std::mutex> l(m_mtx);
+ 		if (TryCachedRead(pBuffer, offset, size, l))

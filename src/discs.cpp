@@ -287,7 +287,9 @@ Contents ReadSafely(const fs::path& path)
       all.append(part, size_t(got));
     }
     if (all.empty() && waitpid(child, nullptr, WNOHANG) == 0) kill(child, SIGKILL);
-    while (waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+    if (WIFSIGNALED(status)) std::fprintf(stderr, "reading %s ended with signal %d\n", path.c_str(), WTERMSIG(status));
   }
   close(ends[0]);
   std::vector<std::string> parts(1);

@@ -148,6 +148,35 @@ def cso(data):
     return b"CISO" + struct.pack("<IQIBBH", 24, len(data), 2048, 1, 0, 0) + struct.pack(f"<{len(index)}I", *index) + blocks
 
 
+def cso_long_block(data):
+    """One whose program has a compressed block that is said to be larger than anything that reads it makes room for"""
+    whole = bytearray(cso(data))
+    count = len(data) // 2048
+    index = list(struct.unpack_from(f"<{count + 1}I", whole, 24))
+    at = data.index(b"\x7fELF") // 2048 + 1
+    whole += bytes(range(256)) * (24 << 12)             # so much there is to read
+    index[at + 1:] = [index[at] + (20 << 20)] * (count - at)
+    struct.pack_into(f"<{count + 1}I", whole, 24, *index)
+    return bytes(whole)
+
+
+def cso_head(size=1 << 20, frame=2048, shift=0):
+    """Nothing but a head with these sizes, and zeros"""
+    return b"CISO" + struct.pack("<IQIBBH", 24, size, frame, 1, shift, 0) + bytes(1 << 16)
+
+
+def chd(hunk, unit, data, tracks=b""):
+    """A .chd that isn't compressed, with hunks and blocks of any size"""
+    hunks = -(-len(data) // hunk)
+    first = (1 << 16) // hunk + 1                       # the data starts at a hunk's place in the file
+    head = b"MComprHD" + struct.pack(">II", 124, 5) + bytes(16) + struct.pack(">QQQII", len(data), 124, 0, hunk, unit)
+    table = b"".join(struct.pack(">I", first + n) for n in range(hunks))
+    place = 124 + len(table)
+    if tracks: head = head[:48] + struct.pack(">Q", place) + head[56:]
+    note = b"CHT2" + struct.pack(">IQ", 1 << 24 | len(tracks), 0) + tracks if tracks else b""
+    return ((head.ljust(124, b"\0") + table + note).ljust(first * hunk, b"\0") + data.ljust(hunks * hunk, b"\0"))
+
+
 def both(value): return struct.pack("<I", value) + struct.pack(">I", value)
 
 
@@ -244,6 +273,16 @@ write("odd/cut.iso", one[:2048 * 18 + 100])
 write("odd/cut.gz", gzip.compress(one)[:300])
 write("odd/cut.cso", cso(one)[:3000])
 write("odd/empty.iso", b"")
+# (with so much before the program that it isn't read with what is before it)
+line = b"BOOT2 = cdrom0:\\SLES_999.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n"
+write("odd/long-block.cso", cso_long_block(b"".join(sectors([(b"SYSTEM.CNF", line), (b"REST.DAT", bytes(1 << 21)), (b"SLES_999.01", program())]))))
+write("odd/shift.cso", cso_head(shift=33))
+write("odd/large-frame.cso", cso_head(frame=1 << 31))
+write("odd/endless.cso", cso_head(size=(1 << 43) + 2048))
+write("odd/whole.chd", chd(4096, 2048, one))
+write("odd/large-blocks.chd", chd(4096, 65536, one))
+write("odd/uneven-blocks.chd", chd(5000, 2048, one))
+write("odd/long-track.chd", chd(4096, 2048, one, b"TRACK:1 TYPE:" + b"A" * 2000))
 noise = bytes(i * 7919 >> 5 & 255 for i in range(2352 * 40))
 write("odd/noise.iso", noise)
 write("odd/noise.chd", b"MComprHD" + noise[:5000])
