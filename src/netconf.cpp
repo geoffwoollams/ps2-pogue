@@ -47,6 +47,7 @@ public:
     good_ = Get(head + 0x30) <= clusters_ && first_ < clusters_ && last_ <= clusters_ - first_ && Get(head + 0x3C) == 0;
   }
   bool Good() const { return good_; }
+  void Refuse() { good_ = false; }
 
   Bytes Read(uint32_t cluster) { return ReadAt(first_ + cluster); }
   void Write(uint32_t cluster, const Bytes& data) { WriteAt(first_ + cluster, data); }
@@ -204,6 +205,8 @@ void AddFolder(Card& card, uint32_t entries, const std::vector<File>& files)
 {
   // Its place in the root folder: at the end
   auto root = card.Chain(0);
+  // It says it is longer than it is
+  if (entries > root.size() * 2) card.Refuse();
   if (!card.Good()) return;
   if (entries / 2 >= root.size())
   {

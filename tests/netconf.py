@@ -179,6 +179,9 @@ check(b"BWNETCNF" not in empty and Card(empty).tree() == {}, "a new card with la
 first = start("new")
 check(only_added(empty, first), "a new card gets one")
 check(start("new") == first, "the next start changes nothing")
+before = os.path.join(work, "new/cards/SCUS-97328/card1.ps2.before")
+kept = os.stat(before).st_ino
+check(start("new") == first and os.stat(before).st_ino == kept, "the copy of a card isn't written again for nothing")
 
 random.seed(4)
 saves = Card(empty)
@@ -210,6 +213,17 @@ for name, files in {"a console's own": {**ours, b"icon.sys": bytes(964)}, "one w
 bad = Card(two)
 bad.link(0, 0 | USED)
 check(start("bad", bad.data) == bad.data, "a card whose root folder has no end is left alone")
+longer = Card(two)
+data = bytearray(longer.get(longer.first))
+struct.pack_into("<I", data, 4, 900)
+longer.put(longer.first, bytes(data))
+check(start("longer", longer.data) == longer.data, "a card whose root folder is shorter than it says is left alone")
+with open(os.path.join(work, "longer/cards/SCUS-97328/card1.ps2.before"), "rb") as file: check(file.read() == longer.data, "the copy of a card is of this one")
+struct.pack_into("<I", data, 4, 2 * len(longer.chain(0)) + 1)
+longer.put(longer.first, bytes(data))
+check(start("longer", longer.data) == longer.data, "a card whose root folder says it has one entry too many is left alone")
+start("longer", two)
+with open(os.path.join(work, "longer/cards/SCUS-97328/card1.ps2.before"), "rb") as file: check(file.read() == two, "the copy of a card is renewed")
 for name, card in (("cut", two[:528 * 1000]), ("noise", two[:1024] + random.randbytes(len(two) - 1024))):
     path = os.path.join(work, name, "cards/SCUS-97328/card1.ps2")
     start(name, card)

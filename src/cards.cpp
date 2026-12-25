@@ -154,8 +154,11 @@ bool Prepare(bool second)
       if (!WriteFile(path, card.data(), card.size())) return false;
     }
     // As it was before this game, should the power go while the console writes: only a card with something on it
-    else if (old->size() >= sizeof MARK && !std::memcmp(old->data(), MARK, sizeof MARK - 1) && !WriteFile(path + ".before", old->data(), old->size()))
-      Log("warning card %d: no copy of it can be kept", slot);
+    else if (old->size() >= sizeof MARK && !std::memcmp(old->data(), MARK, sizeof MARK - 1))
+    {
+      const auto before = ReadFile(path + ".before", old->size());
+      if ((!before || *before != *old) && !WriteFile(path + ".before", old->data(), old->size())) Log("warning card %d: no copy of it can be kept", slot);
+    }
     if (access(path.c_str(), W_OK)) return false;
     struct stat info{};
     stat(path.c_str(), &info);
