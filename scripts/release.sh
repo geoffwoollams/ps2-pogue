@@ -1,20 +1,22 @@
 #!/bin/bash
 # Build what a ps2-pogue release publishes into dist/<tag>/, and write downloads_ps2.txt for it.
-# usage: scripts/release.sh <tag>    on a clean checkout, tagged <tag>
+# usage: scripts/release.sh [--no-arm64] <tag>    on a clean checkout, tagged <tag>
 # Then publish dist/<tag>/* as the GitHub release <tag> and commit downloads_ps2.txt.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+arm64=1; [ "${1:-}" != --no-arm64 ] || { arm64=; shift; }
+arches="x86_64${arm64:+ aarch64}"
 tag=$1 out=dist/$1
 [ "$(git describe --tags --always --dirty)" = "$tag" ] || { echo "not a clean checkout of $tag" >&2; exit 1; }
 scripts/prepare.sh
-scripts/build.sh
+scripts/build.sh $arches
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 mkdir -p "$out" "$work/source"
 pack() { # <folder> <archive>
     tar -C "$1" --owner=0 --group=0 --mtime=@0 --sort=name -cJf "$2" .
 }
-for arch in x86_64 aarch64; do
+for arch in $arches; do
     from=dist/ps2-pogue; [ $arch = x86_64 ] || from=dist/$arch/ps2-pogue
     mkdir "$work/$arch"
     cp -r $from/. LICENSE NOTICE "$work/$arch/"
@@ -30,7 +32,7 @@ entry() { echo "$1 $tag $(sha256sum "$out/$2" | cut -d' ' -f1) 0 https://github.
     sed -n '1,/^# ---- entries/p' downloads_ps2.txt
     echo
     entry runtime ps2-pogue-x86_64.tar.xz
-    entry runtime/arm64 ps2-pogue-aarch64.tar.xz
+    [ -z "$arm64" ] || entry runtime/arm64 ps2-pogue-aarch64.tar.xz
     grep '^patches ' downloads_ps2.txt
 } > "$work/list"
 cp "$work/list" downloads_ps2.txt
