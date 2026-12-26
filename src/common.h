@@ -22,7 +22,7 @@ void Log(const char* format, ...) __attribute__((format(printf, 1, 2)));
 void StartLog();
 int LogFile();
 
-// PS2_POGUE_DATA, or ps2-pogue in the desktop's folder for data
+// PS2_POGUE_DATA, or pogue/runnerdata/ps2-pogue in the desktop's folder for data
 fs::path DataFolder();
 
 // In one step: there is always a whole file. `flush` waits until it is on the disk, which can be long on a busy one

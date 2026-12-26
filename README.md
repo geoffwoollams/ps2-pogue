@@ -33,7 +33,7 @@ Games for several consoles on a local network find each other by themselves, on 
 WireGuard: choose the game's own mode for it on each. A firewall has to let the UDP ports 27520 to 27527 through. More, with Gran Turismo 4's
 LAN race step by step, is in [Playing together](https://github.com/geoffwoollams/ps2-pogue/wiki/Playing-together).
 
-Memory cards, states, patches and `log.txt` live in `~/.local/share/ps2-pogue/`. Nothing is ever written beside a game or a BIOS. When something
+Memory cards, states, patches and `log.txt` live in `~/.local/share/pogue/runnerdata/ps2-pogue/`. Nothing is ever written beside a game or a BIOS. When something
 goes wrong, see [Troubleshooting](https://github.com/geoffwoollams/ps2-pogue/wiki/Troubleshooting).
 
 The patches are PCSX2's ([pcsx2_patches](https://github.com/PCSX2/pcsx2_patches)).
