@@ -124,7 +124,7 @@ armsx2 https://github.com/ARMSX2/ARMSX2.git c1bd6b2a6f3f5d1f204aa04a06629ce9177d
     /3rdparty/rainterface/
     /3rdparty/rcheevos/
     /3rdparty/discord-rpc/src/
-pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git e922f367ab65482149282882be9b4fa323c6eab2
+pogue-overlay https://github.com/geoffwoollams/pogue-overlay.git 4fc7432b657bbbf167152d73de5b2989fc868145
     # not built
     /demo/
     /docker/
