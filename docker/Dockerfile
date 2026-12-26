@@ -39,6 +39,8 @@ RUN set -e; mkdir /tmp/d && cd /tmp/d && gh=https://github.com \
  && curl -fsSL --retry 5 -o spirv-headers.tar.gz $gh/KhronosGroup/SPIRV-Headers/archive/b824a462d4256d720bebb40e78b9eb8f78bbb305/shaderc-spirv-headers.tar.gz \
  && curl -fsSL --retry 5 -o spirv-tools.tar.gz $gh/KhronosGroup/SPIRV-Tools/archive/971a7b6e8d7740035bbff089bbbf9f42951ecfd5/shaderc-spirv-tools.tar.gz \
  && sha256sum -c /tmp/sums && for f in *.t*z; do tar xf $f; done && rm *.t*z \
+ && u=SDL3-3.4.14/src/core/linux/SDL_udev.c && [ "$(grep -A1 'Do an initial scan' $u | grep -c 'SDL_UDEV_Scan();')" = 1 ] \
+ && sed -i -e '/^ *SDL_UDEV_Scan();$/d' -e 's|// Do an initial scan of existing devices|// ps2-pogue: no look at all devices here. Nobody listens yet, and those who need one ask for it once they do|' $u \
  && mv glslang-* shaderc-2025.4/third_party/glslang && mv SPIRV-Headers-* shaderc-2025.4/third_party/spirv-headers \
  && mv SPIRV-Tools-* shaderc-2025.4/third_party/spirv-tools \
  && b() { s=$1; shift; echo "== $s"; cmake -G Ninja -S $s -B /tmp/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DBUILD_SHARED_LIBS=OFF \
