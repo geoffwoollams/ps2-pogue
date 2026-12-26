@@ -42,6 +42,7 @@ RUN set -e; mkdir /tmp/d && cd /tmp/d && gh=https://github.com \
  && sed -i -e '/^ *SDL_UDEV_Scan();$/d' -e 's|// Do an initial scan of existing devices|// ps2-pogue: no look at all devices here. Nobody listens yet, and those who need one ask for it once they do|' $u \
  && mv glslang-* shaderc-2025.4/third_party/glslang && mv SPIRV-Headers-* shaderc-2025.4/third_party/spirv-headers \
  && mv SPIRV-Tools-* shaderc-2025.4/third_party/spirv-tools \
+ && export CFLAGS='-ffunction-sections -fdata-sections' CXXFLAGS='-ffunction-sections -fdata-sections' \
  && b() { s=$1; shift; echo "== $s"; cmake -G Ninja -S $s -B /tmp/b -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local/aarch64 -DBUILD_SHARED_LIBS=OFF \
         -DCMAKE_TOOLCHAIN_FILE=/usr/local/aarch64/toolchain.cmake \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON "$@" > /tmp/log 2>&1 && nice ninja -C /tmp/b install >> /tmp/log 2>&1 || { tail -40 /tmp/log; exit 1; }; rm -rf /tmp/b; } \
