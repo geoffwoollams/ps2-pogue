@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "states.h"
 #include "watch.h"
+#include "words.h"
 
 #include "PrecompiledHeader.h"
 #include "common/CrashHandler.h"
@@ -643,7 +644,7 @@ void MakeOverlay(const Launch& launch)
   pogue_overlay_settings_init(&settings);
   if (!launch.title.empty() || !settings.title) settings.title = r.name.c_str();
   else r.name = settings.title;
-  if (r.name.find_first_not_of(" \t\r\n") == r.name.npos) r.name = "PlayStation 2 game", settings.title = r.name.c_str();
+  if (r.name.find_first_not_of(" \t\r\n") == r.name.npos) r.name = NameForNone(), settings.title = r.name.c_str();
   if (Parent()) settings.bar = false; // nothing there would do anything
   settings.log = [](void*, const char* line) { Log("menu: %s", line); };
   r.overlay = pogue_overlay_new(&settings);

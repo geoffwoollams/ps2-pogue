@@ -48,7 +48,8 @@ names() { # NAME DRIVER [OPTION...]: starts the game, which must be called NAME 
 }
 names "A Game" $([ "${NO_PIPEWIRE:-}" = 1 ] && echo pulseaudio || echo pipewire) --title "A Game"
 POGUE_OVERLAY_TITLE="Another Game" names "Another Game" pulseaudio # as Pogue gives it
-POGUE_OVERLAY_TITLE=" " names "PlayStation 2 game" pulseaudio
+POGUE_OVERLAY_TITLE=" " POGUE_OVERLAY_LANGUAGE=en names "PlayStation 2 game" pulseaudio
+POGUE_OVERLAY_TITLE=" " POGUE_OVERLAY_LANGUAGE=de names "PlayStation-2-Spiel" pulseaudio
 # (xvfb-run sometimes has an exit status of its own)
 [ $wrong = 0 ] && echo "names: all right"
 exit $wrong
