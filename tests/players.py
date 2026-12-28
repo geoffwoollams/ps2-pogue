@@ -207,13 +207,19 @@ who(copies, first), who(copies, second)     # out of the menu, which has opened 
 check(who(copies, second) == [1], "a controller that comes back doesn't play for its copy")
 check(who([one, three], second) == [], "a controller that comes back plays for another copy")
 check(who([one, three], first) == [0], "a controller in another socket doesn't come back to its copy")
-# both in other sockets: nothing tells which is which, so nobody has them
+# both come back in other sockets: nothing tells which the first one is, so it waits for the other; then they have the order they had
 for pad in pads: pad.unplug()
 time.sleep(0.5)
-for pad, at in zip(pads, ("test/e", "test/d")): pad.plug(at)
+first.plug("test/e")
 ready(pads)
 time.sleep(1)
-check([who(copies, pad) for pad in pads for _ in range(2)] == [[]] * 4, "a controller that could be either's plays")
+check([who(copies, first) for _ in range(2)] == [[], []], "a controller that could be either's plays")
+second.plug("test/d")
+ready(pads)
+time.sleep(1)
+who(copies, first), who(copies, second)     # out of the menu
+check(who(copies, first) == [0], "the first controller, back with the other, isn't the first copy's alone")
+check(who(copies, second) == [1], "the second controller, back with the other, isn't the second copy's alone")
 for copy in copies: copy.do("quit")
 check([copy.process.wait(30 * slower) for copy in copies] == [0, 0, 0], "the end")
 for pad in pads: pad.unplug()
