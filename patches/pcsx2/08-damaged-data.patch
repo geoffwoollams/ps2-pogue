@@ -1,0 +1,296 @@
+diff --git a/pcsx2/CDVD/Ps1CD.cpp b/pcsx2/CDVD/Ps1CD.cpp
+index 5896f1be3a..8398a19211 100644
+--- a/pcsx2/CDVD/Ps1CD.cpp
++++ b/pcsx2/CDVD/Ps1CD.cpp
+@@ -135,6 +135,7 @@ static __fi void StartReading(u32 type)
+ 	cdr.StatP &= ~STATUS_ERROR;
+ 	cdr.FirstSector = 1;
+ 	cdr.Readed = 0xff;
++	cdr.TransferRemaining = 0;
+ 	//DevCon.Warning("ReadN/ReadS delay: %d", sectorSeekReadDelay);
+ 	AddIrqQueue(READ_ACK, sectorSeekReadDelay);
+ 	sectorSeekReadDelay = shortSectorSeekReadDelay;
+@@ -581,6 +582,7 @@ void cdrReadInterrupt()
+ 	{
+ 		DevCon.Warning("CD err");
+ 		std::memset(cdr.Transfer, 0, sizeof(cdr.Transfer));
++		cdr.TransferRemaining = 0;
+ 		cdr.Stat = DiskError;
+ 		cdr.StatP |= STATUS_ERROR;
+ 		cdr.Result[0] = cdr.StatP;
+@@ -607,6 +609,7 @@ void cdrReadInterrupt()
+ 	}
+ 
+ 	cdr.Readed = 0;
++	cdr.TransferRemaining = 0;
+ 
+ 	if ((cdr.Transfer[4 + 2] & 0x80) && (cdr.Mode & 0x2))
+ 	{ // EOF
+@@ -957,13 +960,14 @@ u8 cdrRead2(void)
+ {
+ 	u8 ret;
+ 
+-	if (cdr.Readed == 0)
++	if (cdr.Readed == 0 || cdr.TransferRemaining == 0)
+ 	{
+ 		ret = 0;
+ 	}
+ 	else
+ 	{
+ 		ret = *cdr.pTransfer++;
++		cdr.TransferRemaining--;
+ 	}
+ 
+ 	CDVD_LOG("CD2 Read: %x", ret);
+@@ -1043,11 +1047,16 @@ void cdrWrite3(u8 rt)
+ 
+ 		switch (cdr.Mode & 0x30)
+ 		{
+-			case 0x10:
+ 			case 0x00:
+ 				cdr.pTransfer += 12;
++				cdr.TransferRemaining = 2048;
++				break;
++			case 0x10:
++				cdr.pTransfer += 12;
++				cdr.TransferRemaining = 2328;
+ 				break;
+ 			default:
++				cdr.TransferRemaining = 2340;
+ 				break;
+ 		}
+ 	}
+@@ -1069,10 +1078,14 @@ void psxDma3(u32 madr, u32 bcr, u32 chcr)
+ 				break;
+ 			}
+ 
+-			cdsize = (bcr & 0xffff) * 4;
+-			memcpy(iopPhysMem(madr), cdr.pTransfer, cdsize);
+-			psxCpu->Clear(madr, cdsize / 4);
+-			cdr.pTransfer += cdsize;
++			cdsize = std::min((bcr & 0xffff) * 4, cdr.TransferRemaining);
++			if (cdsize != 0)
++			{
++				memcpy(iopPhysMem(madr), cdr.pTransfer, cdsize);
++				psxCpu->Clear(madr, cdsize / 4);
++				cdr.pTransfer += cdsize;
++				cdr.TransferRemaining -= cdsize;
++			}
+ 
+ 			break;
+ 		case 0x41000200:
+@@ -1109,5 +1122,25 @@ bool SaveStateBase::cdrFreeze()
+ 		return false;
+ 
+ 	Freeze(cdr);
++	if (IsLoading())
++	{
++		const u32 offset = (cdr.Mode & 0x20) ? 0 : 12;
++		const u32 length = (cdr.Mode & 0x30) == 0x00 ? 2048 :
++			(cdr.Mode & 0x30) == 0x10 ? 2328 : 2340;
++		const uptr start = reinterpret_cast<uptr>(cdr.Transfer) + offset;
++		const uptr current = reinterpret_cast<uptr>(cdr.pTransfer);
++
++		if (cdr.Readed == 1 && current >= start && current <= start + length)
++		{
++			cdr.TransferRemaining = static_cast<u32>(start + length - current);
++		}
++		else
++		{
++			cdr.pTransfer = cdr.Transfer;
++			cdr.TransferRemaining = 0;
++			if (cdr.Readed == 1)
++				cdr.Readed = 0;
++		}
++	}
+ 	return IsOkay();
+ }
+diff --git a/pcsx2/CDVD/Ps1CD.h b/pcsx2/CDVD/Ps1CD.h
+index 21432d1784..c28d1aee0b 100644
+--- a/pcsx2/CDVD/Ps1CD.h
++++ b/pcsx2/CDVD/Ps1CD.h
+@@ -69,7 +69,8 @@ struct cdrStruct
+ 	u8 Irq;
+ 	u32 eCycle;
+ 
+-	char Unused[4087];
++	u32 TransferRemaining;
++	char Unused[4083];
+ };
+ 
+ extern cdrStruct cdr;
+diff --git a/pcsx2/Elfheader.cpp b/pcsx2/Elfheader.cpp
+index 4de2320da4..3051fa68f6 100644
+--- a/pcsx2/Elfheader.cpp
++++ b/pcsx2/Elfheader.cpp
+@@ -233,7 +233,7 @@ std::pair<u32,u32> ElfObject::GetTextRange() const
+ 
+ bool ElfObject::CheckElfSize(s64 size, Error* error)
+ {
+-	if (size > 0xfffffff)
++	if (size > 0x7fffffff)
+ 		Error::SetString(error, "Illegal ELF file size over 2GB!");
+ 	else if (size == -1)
+ 		Error::SetString(error, "ELF file does not exist!");
+diff --git a/pcsx2/GS/GSLocalMemoryMultiISA.cpp b/pcsx2/GS/GSLocalMemoryMultiISA.cpp
+index 4e16a7cbc0..897a2513e7 100644
+--- a/pcsx2/GS/GSLocalMemoryMultiISA.cpp
++++ b/pcsx2/GS/GSLocalMemoryMultiISA.cpp
+@@ -479,14 +479,22 @@ void GSLocalMemoryFunctions::WriteImage(GSLocalMemory& mem, int& tx, int& ty, co
+ 	if (trbpp == 4 && (TRXREG.RRW & 0x1))
+ 	{
+ 		int count = 0;
+-		const int t = TRXPOS.DSAY;
++		const int t = TRXPOS.DSAY + ty;
+ 		const int b = t + (int)TRXREG.RRH;
+ 		for (int y = t; y < b; y++)
+ 		{
+ 			for (int x = l; x < r; x++)
+ 			{
+-				mem.WritePixel4(x, y, src[count >> 1] >> ((count & 1) << 2), BITBLTBUF.DBP, BITBLTBUF.DBW);
++				mem.WritePixel4(x & 0x7FF, y & 0x7FF, src[count >> 1] >> ((count & 1) << 2), BITBLTBUF.DBP, BITBLTBUF.DBW);
+ 				count++;
++
++				// Stop it going completely crazy.
++				if (count >= (len * 2))
++				{
++					tx = x - TRXPOS.DSAX;
++					ty = y - TRXPOS.DSAY;
++					return;
++				}
+ 			}
+ 		}
+ 		return;
+diff --git a/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp b/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp
+index cc94782d2a..4e1acecc08 100644
+--- a/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp
++++ b/pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp
+@@ -184,11 +184,15 @@ bool PNGLoader(const std::string& filename, GSTextureReplacements::ReplacementTe
+ 	}
+ 
+ 	const u32 pitch = width * sizeof(u32);
++	const u64 data_size = static_cast<u64>(pitch) * height;
++	if (data_size > UINT32_MAX)
++		return false;
++
+ 	tex->width = width;
+ 	tex->height = height;
+ 	tex->format = GSTexture::Format::Color;
+ 	tex->pitch = pitch;
+-	tex->data.resize(pitch * height);
++	tex->data.resize(static_cast<size_t>(data_size));
+ 
+ 	const png_uint_32 row_bytes = png_get_rowbytes(png_ptr, info_ptr);
+ 	std::vector<u8> row_data(row_bytes);
+@@ -551,15 +555,18 @@ static bool ParseDDSHeader(std::FILE* fp, DDSLoadInfo* info)
+ 		}
+ 
+ 		info->base_image_pitch = header.dwPitchOrLinearSize;
+-		info->base_image_size = info->base_image_pitch * blocks_high;
+ 	}
+ 	else
+ 	{
+ 		// Assume no padding between rows of blocks.
+ 		info->base_image_pitch = blocks_wide * info->bytes_per_block;
+-		info->base_image_size = info->base_image_pitch * blocks_high;
+ 	}
+ 
++	const u64 base_image_size = static_cast<u64>(info->base_image_pitch) * blocks_high;
++	if (base_image_size > UINT32_MAX)
++		return false;
++	info->base_image_size = static_cast<u32>(base_image_size);
++
+ 	// Check for truncated or corrupted files.
+ 	info->base_image_offset = sizeof(magic) + header_size;
+ 	if (info->base_image_offset >= FileSystem::FSize64(fp))
+diff --git a/pcsx2/SIO/Memcard/MemoryCardFolder.cpp b/pcsx2/SIO/Memcard/MemoryCardFolder.cpp
+index 9cc325081a..56d6dd03f4 100644
+--- a/pcsx2/SIO/Memcard/MemoryCardFolder.cpp
++++ b/pcsx2/SIO/Memcard/MemoryCardFolder.cpp
+@@ -897,7 +897,15 @@ bool FolderMemoryCard::ReadFromFile(u8* dest, u32 adr, u32 dataLength)
+ 	const u32 page = adr / PageSizeRaw;
+ 	const u32 offset = adr % PageSizeRaw;
+ 	const u32 cluster = adr / ClusterSizeRaw;
+-	const u32 fatCluster = cluster - m_superBlock.data.alloc_offset;
++
++	const u32 startDataCluster = m_superBlock.data.alloc_offset;
++	const u32 endDataCluster = startDataCluster + m_superBlock.data.alloc_end;
++	if (cluster < startDataCluster || cluster >= endDataCluster)
++	{
++		return false;
++	}
++
++	const u32 fatCluster = cluster - startDataCluster;
+ 
+ 	// if the cluster is unused according to FAT, just return
+ 	if ((m_fat.data[0][0][fatCluster] & DataClusterInUseMask) == 0)
+@@ -1503,7 +1511,15 @@ bool FolderMemoryCard::WriteToFile(const u8* src, u32 adr, u32 dataLength)
+ 	const u32 cluster = adr / ClusterSizeRaw;
+ 	const u32 page = adr / PageSizeRaw;
+ 	const u32 offset = adr % PageSizeRaw;
+-	const u32 fatCluster = cluster - m_superBlock.data.alloc_offset;
++
++	const u32 startDataCluster = m_superBlock.data.alloc_offset;
++	const u32 endDataCluster = startDataCluster + m_superBlock.data.alloc_end;
++	if (cluster < startDataCluster || cluster >= endDataCluster)
++	{
++		return false;
++	}
++
++	const u32 fatCluster = cluster - startDataCluster;
+ 
+ 	// if the cluster is unused according to FAT, just skip all this, we're not gonna find anything anyway
+ 	if ((m_fat.data[0][0][fatCluster] & DataClusterInUseMask) == 0)
+diff --git a/pcsx2/SIO/Memcard/MemoryCardProtocol.cpp b/pcsx2/SIO/Memcard/MemoryCardProtocol.cpp
+index 245b584a25..2c31175a5e 100644
+--- a/pcsx2/SIO/Memcard/MemoryCardProtocol.cpp
++++ b/pcsx2/SIO/Memcard/MemoryCardProtocol.cpp
+@@ -267,6 +267,11 @@ u8 MemoryCardProtocol::PS1Read(u8 data)
+ 	{
+ 		return 0xff;
+ 	}
++	if (ps1McState.currentByte < 2 || ps1McState.currentByte > 139)
++	{
++		g_Sio0.SetAcknowledge(false);
++		return 0xff;
++	}
+ 
+ 	bool sendAck = true;
+ 	u8 ret = 0;
+@@ -333,6 +338,12 @@ u8 MemoryCardProtocol::PS1State(u8 data)
+ u8 MemoryCardProtocol::PS1Write(u8 data)
+ {
+ 	MC_LOG.WriteLn("%s", __FUNCTION__);
++	if (ps1McState.currentByte < 2 || ps1McState.currentByte > 137)
++	{
++		g_Sio0.SetAcknowledge(false);
++		return 0xff;
++	}
++
+ 	bool sendAck = true;
+ 	u8 ret = 0;
+ 
+diff --git a/pcsx2/Vif_Unpack.cpp b/pcsx2/Vif_Unpack.cpp
+index 7326a96c94..0f0613a6fd 100644
+--- a/pcsx2/Vif_Unpack.cpp
++++ b/pcsx2/Vif_Unpack.cpp
+@@ -336,7 +336,18 @@ _vifT int nVifUnpack(const u8* data)
+ 	const uint wl     = vifRegs.cycle.wl ? vifRegs.cycle.wl : 256;
+ 	const uint ret    = std::min(vif.vifpacketsize, vif.tag.size);
+ 	const bool isFill = (vifRegs.cycle.cl < wl);
+-	s32        size   = ret << 2;
++
++	if (v.bSize > sizeof(v.buffer) || ret > (sizeof(v.buffer) - v.bSize) / sizeof(u32))
++	{
++		Console.Warning("VIF%d UNPACK buffer overflow: offset %u, transfer %u words", idx, v.bSize, ret);
++		vif.pass = 0;
++		vif.tag.size = 0;
++		vif.cmd = 0;
++		vifRegs.num = 0;
++		v.bSize = 0;
++		return ret;
++	}
++	s32 size = ret << 2;
+ 
+ 	if (ret == vif.tag.size) // Full Transfer
+ 	{

@@ -33,6 +33,10 @@ for each in pcsx2 armsx2; do
     save 05-damaged-disc-images.patch pcsx2/CDVD/CsoFileReader.{cpp,h} pcsx2/CDVD/ChdFileReader.cpp pcsx2/CDVD/ThreadedFileReader.cpp 3rdparty/libchdr/src/libchdr_chd.c
     save 06-index-of-its-own.patch pcsx2/CDVD/GzippedFileReader.cpp
     save 07-closing-the-network.patch pcsx2/DEV9/pcap_io.h
+    # PCSX2's own fixes from after this version
+    [ $each = armsx2 ] || save 08-damaged-data.patch pcsx2/Vif_Unpack.cpp pcsx2/SIO/Memcard/MemoryCard{Protocol,Folder}.cpp pcsx2/GS/GSLocalMemoryMultiISA.cpp \
+        pcsx2/GS/Renderers/HW/GSTextureReplacementLoaders.cpp pcsx2/Elfheader.cpp pcsx2/CDVD/Ps1CD.{cpp,h}
+    [ $each = armsx2 ] || save 09-vector-thread.patch pcsx2/MTVU.cpp
     finish
 done
 touch build/prepared
