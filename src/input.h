@@ -3,6 +3,8 @@
 
 #include "common.h"
 
+#include <pogue_overlay_sdl3.h>
+
 #include <SDL3/SDL.h>
 
 namespace pogue {
@@ -17,6 +19,8 @@ namespace input {
 int Players();
 // The console's place for a player's controller: the first two in its sockets, or more on adapters (multitaps)
 int PlaceOf(int player);
+// Before SDL looks for controllers, and after the window has its helper, which has SDL keep to those that are this copy's now
+void Share(PogueOverlaySDL3* helper);
 void Open(bool rumble);
 void Close();
 

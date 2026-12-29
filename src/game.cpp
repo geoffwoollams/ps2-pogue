@@ -729,6 +729,7 @@ int Play(const Launch& launch)
     return Fail("no-window", "no window can be shown: " + reason), End(1);
   }
   r.helper = pogue_overlay_sdl3_attach(r.overlay, r.window);
+  input::Share(r.helper);
   if (r.icon) SDL_SetWindowIcon(r.window, r.icon), SDL_DestroySurface(r.icon);
   SDL_SyncWindow(r.window);
 

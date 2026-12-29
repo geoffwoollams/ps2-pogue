@@ -90,6 +90,7 @@ bool s_rumble;
 bool s_only; // --only-players: a device that wasn't named is another copy's
 uint16_t s_asked[PORTS][2]; // how strongly the game wants each to shake
 bool s_told; // the window's thread, which may be waiting for an event, that this has changed
+PogueOverlaySDL3* s_helper;
 
 int PortOf(const std::string& id)
 {
@@ -269,6 +270,8 @@ void Add(SDL_JoystickID joystick)
 
 void Shake(Device& device, uint16_t strong, uint16_t weak)
 {
+  // (one that another program has now is that one's to shake)
+  if (device.gamepad && !pogue_overlay_sdl3_hears(s_helper, SDL_GetGamepadID(device.gamepad))) strong = weak = 0;
   // The controller stops by itself after a while, should this program be gone
   const uint64_t now = SDL_GetTicks();
   if (strong == device.shake[0] && weak == device.shake[1] && (!(strong | weak) || now - device.shaken_at < 1000)) return;
@@ -316,6 +319,16 @@ int Players()
   int most = 1;
   for (const auto& [id, port] : s_players) most = std::max(most, port + 1);
   return most;
+}
+
+void Share(PogueOverlaySDL3* helper)
+{
+  s_helper = helper;
+  if (!On("only_players")) return;
+  std::vector<const char*> ids;
+  for (const auto& [id, port] : s_players) ids.push_back(id.c_str());
+  static const char* none;
+  pogue_overlay_sdl3_give(helper, ids.empty() ? &none : ids.data(), int(ids.size()));
 }
 
 void Open(bool rumble)

@@ -458,6 +458,16 @@ elif cc -shared -fPIC tests/late.c -o "$work/late.so" -ldl; then
     SCREEN_FOR="tests/hidden-desktop.sh wayland env DISABLE_GAMESCOPE_WSI=1 LATE_FILE=$late.txt LD_PRELOAD=$late.so" play late "$game" 0 <<< "60 quit"
     [ -s "$work/late.txt" ] && ok || bad "late: libdecor wasn't"
 else bad "tests/late.c can't be compiled"; fi
+# several copies side by side: each made-up controller (pads.c) is for one of them, and the computer's own are out of sight
+if ! command -v cc > /dev/null || ! command -v xvfb-run > /dev/null; then echo "no xvfb-run or no C compiler here: whose the controllers are isn't tested"
+elif cc -shared -fPIC -O1 tests/pads.c -o "$work/pads.so"; then
+    mkdir "$work/shared"
+    shared=$(SCREEN=1920x1080 timeout -k 5 $((400 * slower)) unshare --map-current-user --keep-caps -m sh -c \
+        'mount -t tmpfs -o mode=1777 none /tmp/.X11-unix && mount -t tmpfs none /dev/input && exec "$@"' - \
+        env VK_DRIVER_FILES=/nonexistent LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa tests/hidden-desktop.sh x11 \
+        python3 -I tests/shared.py "$program" "$game" "$BIOS" "$work/shared" "$work/pads.so" 2>&1)
+    grep "^FAILED" <<< "$shared"; grep -q "^[1-9][0-9]* 0$" <<< "$shared" && ok || bad "$shared"
+else bad "tests/pads.c can't be compiled"; fi
 if [ -n "${UINPUT:-}" ]; then
     players=$(SLOWER=$slower $xvfb python3 tests/players.py "$program" "$game" "$BIOS" "$work/players" 2>&1)
     grep "^FAILED" <<< "$players"; grep -q "^players: .* 0 failed" <<< "$players" && ok || bad "$players"
