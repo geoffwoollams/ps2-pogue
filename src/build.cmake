@@ -119,7 +119,7 @@ function(pogue_program)
   endif()
   # std::filesystem and std::string of our own may throw; PCSX2 never sees one
   target_compile_options(ps2-pogue PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fexceptions>)
-  target_link_libraries(ps2-pogue PRIVATE PCSX2_FLAGS PCSX2 pogue-overlay-sdl3 ${POGUE_LIBRARIES}/libshaderc_combined.a ${CMAKE_DL_LIBS})
+  target_link_libraries(ps2-pogue PRIVATE PCSX2_FLAGS PCSX2 pogue-overlay-sdl3 pogue-update ${POGUE_LIBRARIES}/libshaderc_combined.a ${CMAKE_DL_LIBS})
   target_link_options(ps2-pogue PRIVATE -fuse-ld=lld -static-libstdc++ -Wl,--gc-sections -Wl,--error-limit=0 -Wl,-z,relro,-z,now)
 endfunction()
 add_compile_options(-ffunction-sections -fdata-sections)

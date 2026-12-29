@@ -23,6 +23,9 @@ It plays disc images (`.iso`, `.chd`, `.cso`, `.zso`, `.gz`, `.cue` with `.bin`,
 (`.elf`), and finds the other discs of a set by itself when they are beside the first. The other commands and options, the keys and patches are in
 [Using it without Pogue](https://github.com/geoffwoollams/ps2-pogue/wiki/Using-it-without-Pogue), and all the settings in [Settings](https://github.com/geoffwoollams/ps2-pogue/wiki/Settings).
 
+`ps2-pogue update` gets the newest release and puts it in place of this one; saves, states and settings stay. Pogue updates
+the copy it has by itself.
+
 The menu (save and load state, change disc, volume, screenshot, quit) opens with View+B on a controller or Shift+Esc. F11 or
 Alt+Enter goes in and out of full screen.
 

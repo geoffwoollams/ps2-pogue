@@ -532,6 +532,9 @@ else grep -q "^names: all right" <<< "$names" && ok || bad "$names"; fi
 [ "$(stat -c '%s %Y' "$BIOS")" = "$bios_before" ] && ok || bad "the BIOS was changed"
 else echo "no BIOS given: nothing was started"; fi
 
+"$program" update now 2> /dev/null; [ $? = 2 ] && ok || bad "update takes nothing else"
+mkdir -p "$work/pogue/a/runtime"; cp "$program" "$work/pogue/a/runtime/ps2-pogue"
+got=$("$work/pogue/a/runtime/ps2-pogue" update 2>&1); [ "$? $got" = "1 ps2-pogue: this one belongs to Pogue, which updates it" ] && ok || bad "update of Pogue's own copy: $got"
 "$program" settings > "$work/settings.json" && [ "$(json "$work/settings.json" 'all("default" in x for x in d)')" = True ] && ok || bad settings
 "$program" controllers > "$work/controllers.json" && [ "$(json "$work/controllers.json" 'type(d).__name__')" = list ] && ok || bad controllers
 after=$(cd "$work/discs" && find . | sort | xargs -d '\n' stat -c '%n %s %Y' | sha256sum)
