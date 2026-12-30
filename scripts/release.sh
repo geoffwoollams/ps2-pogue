@@ -35,6 +35,7 @@ entry() { echo "$1 $tag $(sha256sum "$out/$2" | cut -d' ' -f1) 0 https://github.
     [ -z "$arm64" ] || entry runtime/arm64 ps2-pogue-aarch64.tar.xz
     grep '^patches ' downloads_ps2.txt
 } > "$work/list"
+# the deltas from the release before, and SHA256SUMS
+upstream/pogue-overlay/update/release_deltas.py ps2-pogue "$tag" "$out" ps2-pogue-x86_64.tar.xz ${arm64:+ps2-pogue-aarch64.tar.xz}
 cp "$work/list" downloads_ps2.txt
-(cd "$out" && sha256sum -- *.tar.xz > SHA256SUMS && sha256sum -c --quiet SHA256SUMS)
 ls -l "$out"
