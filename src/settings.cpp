@@ -25,7 +25,7 @@ const std::vector<const char*> SWITCH = {"on", "off"};
 
 const Setting SETTINGS[] = {
   {"resolution", "auto", {"auto", "1", "2", "3", "4", "5", "6", "7", "8"}, 0, 0,
-   "Times the console's resolution the picture is drawn at; auto fits the display and the graphics card"},
+   "Times the console's resolution the picture is drawn at; auto goes by the graphics card"},
   {"widescreen", "off", SWITCH, 0, 0, "3D scenes fill a 16:9 picture, in games that have a patch for it"},
   {"no_interlacing", "on", SWITCH, 0, 0, "Whole pictures in place of every other line, in games that have a patch for it"},
   {"picture_shape", "auto", {"auto", "4:3", "16:9", "stretch"}, 0, 0,
@@ -140,9 +140,7 @@ int ResolutionScale(const Display& display)
 {
   const std::string& chosen = Get("resolution");
   if (chosen != "auto") return std::atoi(chosen.c_str());
-  // The console's picture is 448 lines, or 512 in Europe
-  const int fits = std::clamp((display.lines + 447) / 448, 2, 6);
-  return display.strong_graphics ? fits : std::min(fits, 2);
+  return display.strong_graphics ? 2 : 1;
 }
 
 CoreSettings CoreOptions(const Display& display)

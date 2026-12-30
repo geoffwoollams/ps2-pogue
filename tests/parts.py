@@ -156,7 +156,7 @@ for i, renderer in enumerate(renderers):
 for part, renderer in zip(parts, renderers):
     check(serve(180, part.fills), f"{renderer}: doesn't fill its half: {[geometry(Id(child)) for child in children(part.window)]}")
     check(f"window: in {part.window.value}, {half}x{HEIGHT}" in part.log(), f"{renderer}: doesn't know its size at the start")
-    check(re.search(r"game: .*, 2 times the resolution", part.log()), f"{renderer}: the resolution isn't the part's")
+    check(re.search(r"game: .*, [12] times the resolution", part.log()), f"{renderer}: the resolution isn't Automatic's")
 asked = [part.asked for part in parts]
 # another size, twice: a quarter, then all the width
 for sizes in (((0, 0, half, HEIGHT // 2), (half, 0, half, HEIGHT // 2)), ((0, 0, WIDTH, HEIGHT // 2), (0, HEIGHT // 2, WIDTH, HEIGHT // 2))):
