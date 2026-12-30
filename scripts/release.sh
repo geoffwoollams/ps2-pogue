@@ -8,6 +8,9 @@ arm64=1; [ "${1:-}" != --no-arm64 ] || { arm64=; shift; }
 arches="x86_64${arm64:+ aarch64}"
 tag=$1 out=dist/$1
 [ "$(git describe --tags --always --dirty)" = "$tag" ] || { echo "not a clean checkout of $tag" >&2; exit 1; }
+for f in release_deltas.py make_delta.py apply_delta.c pogue_update.c pogue_update.h zstddeclib.c; do
+    [ -e upstream/pogue-overlay/update/$f ] || { echo "upstream/pogue-overlay is too old: it has no update/$f" >&2; exit 1; }
+done
 scripts/prepare.sh
 scripts/build.sh $arches
 work=$(mktemp -d)
@@ -35,7 +38,7 @@ entry() { echo "$1 $tag $(sha256sum "$out/$2" | cut -d' ' -f1) 0 https://github.
     [ -z "$arm64" ] || entry runtime/arm64 ps2-pogue-aarch64.tar.xz
     grep '^patches ' downloads_ps2.txt
 } > "$work/list"
-# the deltas from the release before, and SHA256SUMS
-upstream/pogue-overlay/update/release_deltas.py ps2-pogue "$tag" "$out" ps2-pogue-x86_64.tar.xz ${arm64:+ps2-pogue-aarch64.tar.xz}
+# the deltas from the release before, SHA256SUMS, and the list's lines about what is in each .xz
+upstream/pogue-overlay/update/release_deltas.py ps2-pogue "$tag" "$out" ps2-pogue-x86_64.tar.xz ${arm64:+ps2-pogue-aarch64.tar.xz} --list "$work/list"
 cp "$work/list" downloads_ps2.txt
 ls -l "$out"
