@@ -12,6 +12,10 @@ tag=$1 out=dist/$1
 upstream/pogue-overlay/update/release_deltas.py --check || exit 1
 scripts/prepare.sh
 scripts/build.sh $arches
+# for resolving crash reports later
+program() { find "$1" -name ps2-pogue -type f -perm -u+x; }
+scripts/keep-unstripped.sh "$tag" "$(program build/release)=ps2-pogue=dist/ps2-pogue/ps2-pogue" \
+    ${arm64:+"$(program build/release-aarch64)=aarch64/ps2-pogue=dist/aarch64/ps2-pogue/ps2-pogue"}
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT
 mkdir -p "$out" "$work/source"
