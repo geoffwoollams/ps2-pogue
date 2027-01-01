@@ -3,6 +3,7 @@
 #include "bios.h"
 #include "cards.h"
 #include "console.h"
+#include "crash.h"
 #include "discs.h"
 #include "graphics.h"
 #include "input.h"
@@ -115,13 +116,15 @@ const char* Parent()
   return parent && *parent ? parent : nullptr;
 }
 
-void Crashed(int number)
+void Crashed(int number, siginfo_t* info, void* context)
 {
+  crashed::Where(number, info, context);
   static const char log[] = "error crashed: the game's program stopped by mistake\n";
   static const char json[] = "{\"error\": {\"code\": \"crashed\", \"message\": \"the emulator stopped by mistake\"}}\n";
   [[maybe_unused]] ssize_t wrote = write(LogFile(), log, sizeof log - 1);
   wrote = write(STDOUT_FILENO, json, sizeof json - 1);
   cards::Rescue();
+  crashed::Callers();
   std::signal(number, SIG_DFL);
   raise(number);
 }
@@ -134,9 +137,10 @@ void HandleSignals()
   static uint8_t stack[1 << 16];
   const stack_t alternate{stack, 0, sizeof stack};
   sigaltstack(&alternate, nullptr);
+  crashed::Ready();
   struct sigaction crash{};
-  crash.sa_handler = Crashed;
-  crash.sa_flags = SA_ONSTACK | SA_NODEFER;
+  crash.sa_sigaction = Crashed;
+  crash.sa_flags = SA_ONSTACK | SA_NODEFER | SA_SIGINFO;
   for (const int number : {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL}) sigaction(number, &crash, nullptr);
 }
 
@@ -801,4 +805,4 @@ int Play(const Launch& launch)
 bool CrashHandler::Install() { return true; }
 void CrashHandler::SetWriteDirectory(std::string_view) {}
 void CrashHandler::WriteDumpForCaller() {}
-void CrashHandler::CrashSignalHandler(int signal, siginfo_t*, void*) { pogue::Crashed(signal); }
+void CrashHandler::CrashSignalHandler(int signal, siginfo_t* info, void* context) { pogue::Crashed(signal, info, context); }
