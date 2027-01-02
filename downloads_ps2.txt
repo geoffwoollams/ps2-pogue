@@ -17,5 +17,6 @@
 #
 # ---- entries
 
-runtime ps2-pogue2 7ef5170c4949b02a0c53014a45fe7fdd19df49d53852796301121c2583800351 0 https://github.com/geoffwoollams/ps2-pogue/releases/download/ps2-pogue2/ps2-pogue-x86_64.tar.xz
+runtime ps2-pogue3 7eee469f8d2a1cceffb824effb3cbb0d5cc84ab87016378f032b6a8c96d0d82c 0 https://github.com/geoffwoollams/ps2-pogue/releases/download/ps2-pogue3/ps2-pogue-x86_64.tar.xz
 patches 1b2f9080d45ea626df84b818bcedf23c6edd635b cdbf1ed296b42ae6e1473a45eaf45480d391c66f699f2b599574ab610f53f47c 0 https://github.com/PCSX2/pcsx2_patches/archive/1b2f9080d45ea626df84b818bcedf23c6edd635b.tar.gz
+#contents 7eee469f8d2a1cceffb824effb3cbb0d5cc84ab87016378f032b6a8c96d0d82c bab1a9723a7002e56def6ec00e131080e13f7bcfbe8e655b113c91f7006942bb
