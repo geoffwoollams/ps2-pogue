@@ -42,7 +42,7 @@ names() { # NAME DRIVER [OPTION...]: starts the game, which must be called NAME 
     for each in application.name media.name; do
         grep -qF "$each = \"$name\"" <<< "$sound" || wrong "$driver: $each isn't \"$name\": $(grep -F "$each =" <<< "$sound" || head -3 "$home/out")"
     done
-    grep -q '^WM_CLASS(STRING) = ".*", "pogue"$' <<< "$window" && grep -qF "WM_NAME(UTF8_STRING) = \"$name\"" <<< "$window" || wrong "the window's class or title for \"$name\": $window"
+    grep -q '^WM_CLASS(STRING) = ".*", "pogue-game"$' <<< "$window" && grep -qF "WM_NAME(UTF8_STRING) = \"$name\"" <<< "$window" || wrong "the window's class or title for \"$name\": $window"
     grep -A9 Inhibit "$awake" | grep -qF "string \"$name\"" || wrong "what keeps the computer awake isn't \"$name\": $(cat "$awake")"
     ! grep -i "pcsx\|armsx" <<< "$sound$window$(cat "$awake")" || wrong "the emulator's name is there"
 }

@@ -28,9 +28,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <thread>
 
@@ -656,11 +658,22 @@ void MakeOverlay(const Launch& launch)
     r.icon = SDL_LoadPNG(settings.icon);
 }
 
+// What the desktop knows the window by: POGUE_OVERLAY_APP_ID, the name of the game's own desktop entry, else "pogue-game".
+// Not Pogue's own, as its entry's picture would then stand for every game
+const char* AppId()
+{
+  const char* given = std::getenv("POGUE_OVERLAY_APP_ID");
+  const size_t length = given ? std::strlen(given) : 0;
+  const auto fine = [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '-' || c == '_'; };
+  const bool fits = length && length <= 200 && std::all_of(given, given + length, fine);
+  return fits ? given : "pogue-game";
+}
+
 // What a desktop calls the program: in its volume mixer, and where it lists what keeps the computer awake. Before SDL_Init, which asks
 // for that. (SDLAudioStream.cpp in the core still sets the hint SDL 2 had for the mixer, to "PCSX2": SDL 3 doesn't know it.)
 void NameForDesktop()
 {
-  SDL_SetAppMetadata(r.name.c_str(), nullptr, "pogue");
+  SDL_SetAppMetadata(r.name.c_str(), nullptr, AppId());
   SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_NAME, r.name.c_str());
 }
 

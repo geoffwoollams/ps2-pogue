@@ -539,6 +539,13 @@ got=$("$work/pogue/a/runtime/ps2-pogue" update 2>&1); [ "$? $got" = "1 ps2-pogue
 "$program" controllers > "$work/controllers.json" && [ "$(json "$work/controllers.json" 'type(d).__name__')" = list ] && ok || bad controllers
 after=$(cd "$work/discs" && find . | sort | xargs -d '\n' stat -c '%n %s %Y' | sha256sum)
 [ "$before" = "$after" ] && ok || bad "something was written beside the discs"
+if [ -n "${BIOS:-}" ]; then
+    # The picture of the window and what the desktop knows it by
+    mkdir -p "$work/icon"
+    env -u VK_DRIVER_FILES HOME="$work/icon" XDG_CONFIG_HOME="$work/icon" XDG_CACHE_HOME="$work/icon/cache" SDL_AUDIO_DRIVER=dummy PS2_POGUE_DATA="$work/icon/data" \
+        timeout -k 5 $((400 * ${slower:-1})) tests/hidden-desktop.sh x11 python3 -I tests/icon.py "$program" launch "$game" --windowed --bios "$BIOS" --set renderer=software --set resolution=1
+    case $? in 0) ok ;; 77) echo "(not tried: the window's picture or what the desktop knows it by, which needs an X server with xprop and xwininfo)" ;; *) bad "the window's picture or what the desktop knows it by" ;; esac
+fi
 for n in 1 2 3 4 5 6; do
     [ -f "$work/$n.log" ] || continue
     cat "$work/$n.log"
